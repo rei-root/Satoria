@@ -484,17 +484,23 @@ impl SatoriaApp {
                     .layout(Layout::top_down(Align::Min)),
             );
             self.draw_library_panel(&mut panel_ui, panel_rect);
-            // Кнопка сворачивания — у края панели.
+            // Кнопка сворачивания — в промежутке между панелью и содержимым,
+            // у края панели. Внутри панели она попадала бы на полосу прокрутки.
+            let toggle_size = 18.0;
+            let gap = (metrics.spacing - toggle_size).max(0.0) * 0.5;
             let toggle_rect = Rect::from_min_size(
-                Pos2::new(panel_rect.right() - 28.0, area.center().y - 11.0),
-                Vec2::splat(22.0),
+                Pos2::new(
+                    panel_rect.right() + gap,
+                    area.center().y - toggle_size * 0.5,
+                ),
+                Vec2::splat(toggle_size),
             );
             self.draw_library_toggle(ui, toggle_rect, false);
         } else if !self.library.is_empty() {
             // Свёрнуто: остаётся кнопка, которая развернёт панель.
             let toggle_rect = Rect::from_min_size(
-                Pos2::new(area.min.x + 2.0, area.center().y - 11.0),
-                Vec2::splat(22.0),
+                Pos2::new(area.min.x + 4.0, area.center().y - 9.0),
+                Vec2::splat(18.0),
             );
             self.draw_library_toggle(ui, toggle_rect, true);
         }
@@ -540,7 +546,7 @@ impl SatoriaApp {
         self.icons.draw(
             ui.painter(),
             rect.center(),
-            12.0,
+            11.0,
             if collapsed { Icon::Next } else { Icon::Previous },
             color,
         );
