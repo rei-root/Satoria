@@ -4,6 +4,7 @@
 
 mod app;
 mod audio;
+mod backdrop;
 mod cli;
 mod cover;
 mod icons;

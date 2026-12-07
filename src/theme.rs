@@ -6,17 +6,21 @@
 use egui::Color32;
 
 /// Фон приложения — почти чёрный, всегда.
-pub const VOID_BLACK: Color32 = Color32::from_rgb(0x08, 0x09, 0x0D);
+pub const VOID_BLACK: Color32 = Color32::from_rgb(0x08, 0x07, 0x0C);
 /// Панели и поверхности.
-pub const DARK_GRAPHITE: Color32 = Color32::from_rgb(0x15, 0x15, 0x1D);
+pub const DARK_GRAPHITE: Color32 = Color32::from_rgb(0x15, 0x12, 0x1B);
 /// Вторичные области и hover.
 pub const SOFT_CHARCOAL: Color32 = Color32::from_rgb(0x29, 0x26, 0x34);
 /// Главный акцент базовой темы.
-pub const NEON_PINK: Color32 = Color32::from_rgb(0xFF, 0x4F, 0xCB);
+pub const NEON_PINK: Color32 = Color32::from_rgb(0xF0, 0x4B, 0xD8);
 /// Вторичный акцент базовой темы.
-pub const CYBER_VIOLET: Color32 = Color32::from_rgb(0xC7, 0x7D, 0xFF);
+pub const CYBER_VIOLET: Color32 = Color32::from_rgb(0x9D, 0x62, 0xF2);
+/// Слабые линии фона: холодный серо-лиловый.
+pub const HUD_LINE: Color32 = Color32::from_rgb(0x51, 0x46, 0x5E);
+/// Дорожка таймлайна: тёмный графитово-лиловый.
+pub const TRACK: Color32 = Color32::from_rgb(0x28, 0x21, 0x2F);
 /// Основной текст и иконки.
-pub const SOFT_WHITE: Color32 = Color32::from_rgb(0xF4, 0xF2, 0xFA);
+pub const SOFT_WHITE: Color32 = Color32::from_rgb(0xED, 0xEA, 0xF4);
 /// Метаданные и вспомогательный текст.
 pub const MUTED_GRAY: Color32 = Color32::from_rgb(0xA9, 0xA6, 0xB5);
 
@@ -106,6 +110,8 @@ pub struct Palette {
     pub surface_alt: Color32,
     /// Тонкая граница панелей.
     pub border: Color32,
+    /// Дорожка таймлайна: тёмная основа под заполнением.
+    pub track: Color32,
     /// Акцент: прогресс, активная кнопка, контур обложки.
     pub accent: Color32,
     /// Вторичный акцент: градиенты, декоративные элементы.
@@ -128,9 +134,10 @@ impl Palette {
         let accent_secondary = kind.accent_secondary();
         Self {
             background: VOID_BLACK,
-            surface: Color32::from_rgba_unmultiplied(0x15, 0x15, 0x1D, 0xB4),
+            surface: Color32::from_rgba_unmultiplied(0x15, 0x12, 0x1B, 0xB4),
             surface_alt: Color32::from_rgba_unmultiplied(0x29, 0x26, 0x34, 0xD9),
-            border: Color32::from_rgba_unmultiplied(0xF4, 0xF2, 0xFA, 0x1F),
+            border: Color32::from_rgba_unmultiplied(0x51, 0x46, 0x5E, 0x66),
+            track: TRACK,
             accent,
             accent_secondary,
             text: SOFT_WHITE,

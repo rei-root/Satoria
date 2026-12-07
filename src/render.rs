@@ -4,7 +4,7 @@
 //! поверхности с читаемым текстом), R10 (акцент точечный, свечение
 //! ограниченно).
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::theme::Palette;
 
@@ -268,32 +268,37 @@ pub fn ring_marks(painter: &Painter, center: Pos2, radius: f32, color: Color32, 
     }
 }
 
-/// Нижняя волна: мягкая заливка по синусоиде — «пол» композиции.
-pub fn wave_band(painter: &Painter, rect: Rect, color: Color32, phase: f32, amplitude: f32) {
-    let steps = 96;
-    let mut points = Vec::with_capacity(steps + 2);
-    for index in 0..=steps {
-        let t = index as f32 / steps as f32;
-        let x = rect.left() + rect.width() * t;
-        let y = rect.bottom()
-            - rect.height() * (0.5 + 0.5 * (t * std::f32::consts::TAU + phase).sin())
-            * amplitude;
-        points.push(Pos2::new(x, y));
-    }
-    let mut fill = points.clone();
-    fill.push(Pos2::new(rect.right(), rect.bottom()));
-    fill.push(Pos2::new(rect.left(), rect.bottom()));
-    painter.add(Shape::convex_polygon(
-        fill,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x14),
-        Stroke::NONE,
-    ));
-    // Тонкая линия по гребню волны — читаемый силуэт вместо пятна.
-    for pair in points.windows(2) {
-        painter.line_segment(
-            [pair[0], pair[1]],
-            Stroke::new(1.1, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x66)),
+/// Редкие контуры на фоне: короткие сегменты, «проявляющиеся» во времени.
+///
+/// Слабые линии фона (4–12 % прозрачности): они дают глубину, но не
+/// перетягивают внимание с обложки, названия и управления. Каждый
+/// сегмент живёт своим циклом, поэтому фон не «дышит» синхронно.
+pub fn hud_contours(painter: &Painter, rect: Rect, palette: &Palette, phase: f32) {
+    let base = palette.accent_secondary;
+    // (доля по X, доля по Y, длина, горизонтальная, период, сдвиг фазы)
+    let segments: [(f32, f32, f32, bool, f32, f32); 6] = [
+        (0.08, 0.22, 0.10, true, 9.0, 0.0),
+        (0.62, 0.14, 0.07, false, 12.0, 0.4),
+        (0.35, 0.48, 0.12, true, 7.0, 0.8),
+        (0.80, 0.62, 0.08, false, 11.0, 0.2),
+        (0.20, 0.78, 0.09, true, 14.0, 0.6),
+        (0.52, 0.86, 0.06, false, 8.0, 0.9),
+    ];
+    for (index, (x, y, length, horizontal, period, offset)) in segments.iter().enumerate() {
+        let wave = (phase / period + offset).sin() * 0.5 + 0.5;
+        let alpha = (0.04 + 0.08 * wave) * 255.0;
+        let color = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha as u8);
+        let start = Pos2::new(
+            rect.left() + rect.width() * x,
+            rect.top() + rect.height() * y,
         );
+        let end = if *horizontal {
+            Pos2::new(start.x + rect.width() * length, start.y)
+        } else {
+            Pos2::new(start.x, start.y + rect.height() * length)
+        };
+        painter.line_segment([start, end], Stroke::new(1.0, color));
+        let _ = index;
     }
 }
 
@@ -317,6 +322,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn corner_converts_float_radius() {
+        assert_eq!(corner(12.4), CornerRadius::same(12));
+        assert_eq!(corner(-3.0), CornerRadius::same(0));
+        assert_eq!(corner(300.0), CornerRadius::same(255));
+    }
+
+    #[test]
     fn clipped_zone_is_bounded_by_visible_area() {
         // Строка, уехавшая вверх при прокрутке, не должна рисоваться над
         // списком: обрезка пересекается с видимой областью.
@@ -336,12 +348,5 @@ mod tests {
         let options = texture_options();
         assert_eq!(options.mipmap_mode, Some(egui::TextureFilter::Linear));
         assert_eq!(options.minification, egui::TextureFilter::Linear);
-    }
-
-    #[test]
-    fn corner_converts_float_radius() {
-        assert_eq!(corner(12.4), CornerRadius::same(12));
-        assert_eq!(corner(-3.0), CornerRadius::same(0));
-        assert_eq!(corner(300.0), CornerRadius::same(255));
     }
 }

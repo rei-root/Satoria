@@ -16,6 +16,7 @@ use egui::{
 
 use crate::audio::analysis::AnalysisFrame;
 use crate::audio::AudioEngine;
+use crate::backdrop::Backdrop;
 use crate::cover::{self, CoverKind};
 use crate::icons::{Icon, IconSet};
 use crate::layout::{self, Breakpoint, LayoutMetrics};
@@ -35,6 +36,15 @@ pub const IDLE_ANIMATION_FPS: f32 = 8.0;
 
 /// Время сглаживания кадров анализа, с: визуализация идёт без ступенек.
 pub const VIZ_SMOOTHING: f32 = 0.07;
+
+/// Высота дорожки таймлайна, px (спецификация: 3–5 px).
+pub const TRACK_HEIGHT: f32 = 4.0;
+
+/// Высота дорожки таймлайна при наведении, px (спецификация: 5–7 px).
+pub const TRACK_HEIGHT_HOVER: f32 = 6.0;
+
+/// Радиус маркера таймлайна, px (спецификация: 8–10 px в диаметре).
+pub const TRACK_KNOB_RADIUS: f32 = 4.5;
 
 /// Варианты скорости воспроизведения в выпадающем списке.
 pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -128,6 +138,8 @@ pub struct SatoriaApp {
     motion_time: f32,
     /// Сглаженный кадр анализа: визуализация идёт без ступенек.
     viz_frame: AnalysisFrame,
+    /// Фоновые слои окна.
+    backdrop: Backdrop,
 }
 
 impl SatoriaApp {
@@ -182,6 +194,7 @@ impl SatoriaApp {
             motion: Clock::default(),
             motion_time: 0.0,
             viz_frame: AnalysisFrame::default(),
+            backdrop: Backdrop::new(0x5A70_5678),
         }
     }
 
@@ -380,18 +393,12 @@ impl SatoriaApp {
         self.last_rect = rect;
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::ZERO, self.palette.background);
+        // Фон по спецификации: слабая сетка, редкие контуры, плавающие
+        // частицы, геометрические символы, световые штрихи и размытые пятна.
         render::hud_grid(painter, rect, &self.palette, 56.0);
-        let wave_height = (rect.height() * 0.11).clamp(48.0, 110.0);
-        render::wave_band(
-            painter,
-            Rect::from_min_size(
-                Pos2::new(rect.left(), rect.bottom() - wave_height),
-                Vec2::new(rect.width(), wave_height),
-            ),
-            self.palette.accent,
-            self.phase() * 0.25,
-            0.8,
-        );
+        render::hud_contours(painter, rect, &self.palette, self.phase());
+        let playing = self.engine.state() == PlayerState::Playing;
+        self.backdrop.draw(painter, rect, &self.palette, playing);
         if !self.reduce_motion {
             self.particles.draw(painter, self.palette.accent, self.palette.accent_secondary);
         }
@@ -2144,6 +2151,15 @@ struct Notification {
 /// Сколько живёт уведомление.
 pub const NOTIFICATION_TTL: Duration = Duration::from_secs(4);
 
+/// Painter, обрезанный по зоне строки.
+///
+/// Обрезка пересекается с видимой областью списка: строка, уехавшая вверх
+/// при быстрой прокрутке, не рисуется над поиском и вкладками. Прямая
+/// замена clip-области такого не даёт — поэтому здесь именно пересечение.
+fn row_painter(painter: &Painter, zone: Rect) -> Painter {
+    painter.with_clip_rect(render::clipped_zone(zone, painter.clip_rect()))
+}
+
 /// Ширина текста в пунктах.
 fn text_width(
     painter: &Painter,
@@ -2192,43 +2208,90 @@ fn fit_text(painter: &Painter, text: &str, font: FontId, color: Color32, max_wid
     cut
 }
 
-/// Таймлайн трека: ползунок с круглым бегунком — как у громкости.
+/// Геометрия таймлайна: дорожка и маркер.
 ///
-/// Бегунок тянут мышью, клик по линии перематывает.
+/// По спецификации фоновой анимации и таймлайна: дорожка 3–5 px, при
+/// наведении плавно утолщается до 5–7 px, маркер 8–10 px в диаметре.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimelineGeometry {
+    /// Высота дорожки, px.
+    pub track_height: f32,
+    /// Радиус маркера, px.
+    pub knob_radius: f32,
+}
+
+/// Геометрия таймлайна для текущего наведения.
+///
+/// `hover` — доля наведения (0..1): дорожка плавно утолщается.
+pub fn timeline_geometry(hover: f32) -> TimelineGeometry {
+    TimelineGeometry {
+        track_height: TRACK_HEIGHT + (TRACK_HEIGHT_HOVER - TRACK_HEIGHT) * hover.clamp(0.0, 1.0),
+        knob_radius: TRACK_KNOB_RADIUS,
+    }
+}
+
+/// Таймлайн трека: тонкая дорожка с округлёнными концами, розово-фиолетовое
+/// заполнение и маленький светящийся маркер.
+///
+/// По спецификации фоновой анимации и таймлайна: дорожка 3–5 px, при
+/// наведении плавно утолщается до 5–7 px, заполнение — градиент от
+/// розового к фиолетовому, маркер 8–10 px с мягким свечением. Бегунок
+/// тянут мышью, клик по линии перематывает.
 fn timeline_slider(ui: &mut Ui, rect: Rect, ratio: &mut f32, palette: &Palette) -> egui::Response {
     let painter = ui.painter();
     let id = ui.scope_id().with("timeline-slider");
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    let knob_radius = 6.0;
+    let knob_radius = TRACK_KNOB_RADIUS;
     let usable = (rect.width() - knob_radius * 2.0).max(1.0);
     if response.clicked() || response.dragged() {
         if let Some(pointer) = response.interact_pointer_pos() {
             *ratio = ((pointer.x - rect.left() - knob_radius) / usable).clamp(0.0, 1.0);
         }
     }
+    // Дорожка плавно утолщается при наведении и так же плавно возвращается
+    // к базовой толщине, когда курсор уходит.
+    let hover = ui
+        .ctx()
+        .animate_bool(ui.scope_id().with("timeline-hover"), response.hovered());
+    let geometry = timeline_geometry(hover);
+    let height = geometry.track_height;
     let y = rect.center().y;
     let left = rect.left() + knob_radius;
     let right = rect.right() - knob_radius;
-    // Хвост ползунка — приглушённый, заполненная часть — акцентом.
-    painter.rect_filled(
-        Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(right - left, 2.0)),
-        CornerRadius::same(1),
-        palette.border,
+    let track = Rect::from_min_size(
+        Pos2::new(left, y - height * 0.5),
+        Vec2::new((right - left).max(1.0), height),
     );
+    painter.rect_filled(track, render::corner(height * 0.5), palette.track);
     let filled = left + (right - left) * ratio.clamp(0.0, 1.0);
-    if filled > left {
-        painter.rect_filled(
-            Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(filled - left, 2.0)),
-            CornerRadius::same(1),
-            palette.accent,
-        );
+    if filled > left + 0.5 {
+        let from = palette.accent;
+        let to = palette.accent_secondary;
+        // Заполнение — тонкий градиент от розового к фиолетовому.
+        let steps = 32;
+        let step = (filled - left) / steps as f32;
+        for index in 0..steps {
+            let t = index as f32 / (steps - 1) as f32;
+            let color = from.lerp_to_gamma(to, t);
+            let x = left + step * index as f32;
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(x, y - height * 0.5),
+                    Vec2::new(step + 0.5, height),
+                ),
+                CornerRadius::ZERO,
+                color,
+            );
+        }
+        // Скруглённые концы заполнения.
+        painter.circle_filled(Pos2::new(left, y), height * 0.5, from);
+        painter.circle_filled(Pos2::new(filled, y), height * 0.5, to);
     }
+    // Маркер: светлая середина, тонкая яркая кайма, мягкое свечение.
     let knob = Pos2::new(filled, y);
-    if response.dragged() {
-        painter.circle_filled(knob, knob_radius + 3.0, palette.accent.gamma_multiply(0.25));
-    }
+    painter.circle_filled(knob, knob_radius + 3.0, palette.accent.gamma_multiply(0.20));
     painter.circle_filled(knob, knob_radius, palette.text);
-    painter.circle_stroke(knob, knob_radius, Stroke::new(1.0, palette.accent));
+    painter.circle_stroke(knob, knob_radius, Stroke::new(1.2, palette.accent));
     response
 }
 
@@ -2407,25 +2470,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_text_is_clipped_by_the_visible_area() {
-        // Строка, уехавшая вверх при быстрой прокрутке, не должна
-        // рисоваться над списком: обрезка пересекается с видимой областью.
-        let ctx = egui::Context::default();
-        let visible = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(280.0, 400.0));
-        let painter = Painter::new(ctx, egui::LayerId::background(), visible);
-        let above = Rect::from_min_size(Pos2::new(10.0, 40.0), Vec2::new(200.0, 16.0));
-        let clipped = row_painter(&painter, above);
-        assert!(
-            clipped.clip_rect().height() <= 0.0,
-            "строка выше списка должна быть обрезана: {:?}",
-            clipped.clip_rect()
-        );
-        let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
-        let clipped = row_painter(&painter, inside);
-        assert_eq!(clipped.clip_rect().height(), 16.0);
-    }
-
-    #[test]
     fn track_word_is_pluralized() {
         assert_eq!(plural_tracks(1), "трек");
         assert_eq!(plural_tracks(2), "трека");
@@ -2446,5 +2490,51 @@ mod tests {
         assert_eq!(format_time(Duration::from_secs(0)), "00:00");
         assert_eq!(format_time(Duration::from_secs(65)), "01:05");
         assert_eq!(format_time(Duration::from_secs(3600)), "60:00");
+    }
+
+    #[test]
+    fn row_text_is_clipped_by_the_visible_area() {
+        // Строка, уехавшая вверх при быстрой прокрутке, не должна
+        // рисоваться над списком: обрезка пересекается с видимой областью.
+        let ctx = egui::Context::default();
+        let visible = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(280.0, 400.0));
+        let painter = Painter::new(ctx, egui::LayerId::background(), visible);
+        let above = Rect::from_min_size(Pos2::new(10.0, 40.0), Vec2::new(200.0, 16.0));
+        let clipped = row_painter(&painter, above);
+        assert!(
+            clipped.clip_rect().height() <= 0.0,
+            "строка выше списка должна быть обрезана: {:?}",
+            clipped.clip_rect()
+        );
+        let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
+        let clipped = row_painter(&painter, inside);
+        assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn timeline_geometry_matches_the_specification() {
+        // Спецификация таймлайна: дорожка 3–5 px, при наведении 5–7 px,
+        // маркер 8–10 px в диаметре.
+        let calm = timeline_geometry(0.0);
+        assert!(
+            (3.0..=5.0).contains(&calm.track_height),
+            "дорожка {} вне диапазона",
+            calm.track_height
+        );
+        let hovered = timeline_geometry(1.0);
+        assert!(
+            (5.0..=7.0).contains(&hovered.track_height),
+            "дорожка при наведении {} вне диапазона",
+            hovered.track_height
+        );
+        assert!(
+            (8.0..=10.0).contains(&(calm.knob_radius * 2.0)),
+            "маркер {} px вне диапазона",
+            calm.knob_radius * 2.0
+        );
+        // Толщина меняется плавно, без скачка.
+        let middle = timeline_geometry(0.5);
+        assert!(middle.track_height > calm.track_height);
+        assert!(middle.track_height < hovered.track_height);
     }
 }
