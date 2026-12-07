@@ -1,0 +1,103 @@
+# Изучение документации — задача 006-satoria-polish, фаза «код».
+# Что именно читалось при написании кода и какие выводы из этого взяты.
+- id: SRC-006-03
+  phase: код
+  kind: api
+  title: egui 0.38.0 — обрезка, клип-область списка и текст
+  findings: 'Причина дефекта «текст уезжает вверх» нашлась в API Painter.
+    Painter::set_clip_rect ЗАМЕНЯЕТ clip-область (painter.rs:183), а
+    Painter::with_clip_rect ПЕРЕСЕКАЕТ её с текущей (painter.rs:71). ScrollArea
+    обрезает содержимое: content_ui.set_clip_rect(content_clip_rect), где
+    content_clip_rect ограничен внутренним прямоугольником прокрутки и потом
+    пересечён с clip-областью родителя (scroll_area.rs:897-909). Значит
+    рисующий внутри списка получает правильную clip-область — но код плеера
+    делал painter.clone() и менял clip-область на зону строки, то есть
+    СНИМАЛ обрезку списка: уехавшая вверх строка рисовалась поверх поиска и
+    вкладок. Взято: with_clip_rect везде, где рисуется текст в своей зоне, и
+    отдельная функция row_painter, которая пересекает зону строки с
+    видимой областью. Избежано: set_clip_rect (он заменяет, а не
+    пересекает) и дочерний Ui фиксированной высоты 320 px в раскрытом
+    альбоме — из-за него треки ниже шестой строки были недостижимы, треки
+    теперь идут прямо в прокручиваемом списке. Проверено локально: тест
+    app::tests::row_text_is_clipped_by_the_visible_area собирает painter с
+    clip-областью списка и проверяет, что зона выше списка даёт пустую
+    область рисования.'
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200; API сверен по локальным исходникам egui-0.38.0
+    (painter.rs:71 with_clip_rect, painter.rs:183 set_clip_rect,
+    scroll_area.rs:897-909)'
+  topics:
+  - egui::Painter::with_clip_rect — пересечение clip-областей
+  - egui::Painter::set_clip_rect — замена clip-области (ломает обрезку списка)
+  - egui::ScrollArea — обрезка содержимого по видимой области
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  recorded_at: '2026-12-08T11:20:00+00:00'
+- id: SRC-006-04
+  phase: код
+  kind: api
+  title: epaint 0.38.0 и egui_glow 0.38.0 — мипмапы и сглаживание геометрии
+  findings: 'Рельеф текстур: TextureOptions (epaint/src/textures.rs:160) имеет
+    поле mipmap_mode: Option<TextureFilter> и метод with_mipmap_mode; в
+    egui_glow при mipmap_mode = Some(Linear) вызывается generate_mipmap
+    (painter.rs:637), а для уменьшения берётся LINEAR_MIPMAP_LINEAR
+    (painter.rs:575). Иконки — растр 96×96, в интерфейсе они занимают
+    15–26 px, и без мипмапов каждая иконка рассыпается на квадраты; обложка
+    в ячейке списка уменьшается с исходных сотен пикселей до 34. Взято:
+    мипмапы для иконок (render::texture_options) и обложек.
+    Градиентов в epaint 0.38 нет (Gradient не найден в исходниках
+    epaint-0.38.0), поэтому заполнение таймлайна рисуется 32 отрезками со
+    смешением цвета от розового к фиолетовому, а концы — кругами радиуса
+    в половину высоты дорожки: так получается дорожка с округлёнными
+    концами. Сглаживание геометрии: у eframe::NativeOptions есть поле
+    multisampling: u16 (по умолчанию 0) — HUD-контуры, кольцо и ползунки
+    рисуются тонкими линиями, и без MSAA они выглядят лесенкой. Взято:
+    multisampling: 4.'
+  url: https://docs.rs/epaint/0.38.0/epaint/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: epaint max_stable_version 0.38.0, обновлён
+    2026-12-01; egui_glow max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/epaint/0.38.0 отдаёт 200; API сверен по локальным исходникам
+    epaint-0.38.0/src/textures.rs:160 и egui_glow-0.38.0/src/painter.rs:575,637;
+    eframe-0.38.0/src/epi.rs:325 (NativeOptions.multisampling)'
+  topics:
+  - epaint::TextureOptions::with_mipmap_mode — мипмапы для уменьшенных текстур
+  - egui_glow — generate_mipmap и фильтр уменьшения
+  - eframe::NativeOptions::multisampling — сглаживание геометрии HUD
+  deprecated_apis: []
+  applies_to:
+  - package: epaint
+    version: 0.38.0
+  - package: egui_glow
+    version: 0.38.0
+  - package: eframe
+    version: 0.38.0
+  recorded_at: '2026-12-08T11:20:00+00:00'
+- id: SRC-006-05
+  phase: код
+  kind: api
+  title: Растр иконок и обложек — что меняется в ассетах
+  findings: 'Исходные SVG автора не менялись: bin/make-icons.sh собирает растр
+    из assets/icons/svg, обычные иконки — 96×96, полная заглушка обложки —
+    512×512 (в приложении рисуется размером с карточку, то есть
+    увеличивается, и без мипмапов мылится). Мелкие иконки уменьшаются с
+    96×96 до 15–26 px — это и есть «лесенка», которую видел владелец.
+    Вывод: пересборка растра не нужна, нужен правильный фильтр при
+    уменьшении; полная заглушка уже в нужном размере. Взято: мипмапы.
+    Избежано: правка авторских SVG и изменение размеров растра.'
+  url: https://imagemagick.org/script/command-line-processing.php
+  version: ImageMagick 7 (в репозитории — bin/make-icons.sh)
+  currency_evidence: 'Проверено локально на этой машине: python3 читает IHDR
+    всех растов в assets/icons/png — иконки 96×96, satoria_no_cover.png
+    512×512; скрипт bin/make-icons.sh задаёт именно эти размеры; ImageMagick
+    7 установлен (magick -version), но пересборка растра не требовалась'
+  topics:
+  - 'assets/icons/png: размеры растра (96×96, 512×512)'
+  - bin/make-icons.sh — сборка растра из авторских SVG
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-08T11:20:00+00:00'

@@ -1,0 +1,96 @@
+# Исследование для интервью задачи 006-satoria-polish.
+# Что платформа (egui/eframe) умеет сегодня и что из этого понадобится
+# для правок визуала от 2026-12-07: обрезка текста в списке, резкость
+# текстур, плавность анимации, фон и таймлайн по спецификации.
+- id: SRC-006-01
+  phase: интервью
+  kind: capabilities
+  title: egui 0.38.0 — обрезка, текстуры, перерисовка и масштаб
+  findings: 'Обрезка: у Painter есть два разных способа задать clip-область.
+    Painter::set_clip_rect ЗАМЕНЯЕТ область (painter.rs:183), а Painter::with_clip_rect
+    ПЕРЕСЕКАЕТ её с текущей (painter.rs:71 — clip_rect = rect.intersect(self.clip_rect)).
+    ScrollArea обрезает своё содержимое: content_ui.set_clip_rect(content_clip_rect),
+    где content_clip_rect сначала ограничен внутренним прямоугольником прокрутки,
+    а потом пересечён с clip-областью родителя (scroll_area.rs:897-909). Значит текст,
+    нарисованный «поверх» через set_clip_rect, теряет обрезку списка и может быть
+    нарисован над поиском и вкладками — ровно тот дефект, который описал владелец.
+    Взято: with_clip_rect везде, где рисуется текст в своей зоне.
+    Текстуры: TextureOptions (epaint/src/textures.rs:160) имеет поле mipmap_mode:
+    Option<TextureFilter> и метод with_mipmap_mode. Без мипмапов текстура 96x96,
+    нарисованная в 20-26 пикселей, даёт «лесенку» на каждом пикселе-иконке.
+    egui_glow при mipmap_mode = Some(Linear) вызывает generate_mipmap (painter.rs:637)
+    и для уменьшения берёт LINEAR_MIPMAP_LINEAR (painter.rs:575). Взято: мипмапы
+    для иконок и обложек. Градиентов в epaint 0.38 нет (Gradient не найден в исходниках
+    epaint-0.38.0), поэтому градиент таймлайна рисуется сегментами со смешением цвета.
+    Перерисовка: Context::request_repaint_after задаёт частоту кадров; Context::pixels_per_point
+    (context.rs:2731) отдаёт фактический масштаб рендера — по нему проверяется, что окно
+    рисуется в натуральную величину, а не в уменьшенном масштабе.'
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200; API сверен по локальным исходникам egui-0.38.0
+    (painter.rs:71 with_clip_rect, painter.rs:183 set_clip_rect,
+    scroll_area.rs:897-909, context.rs:2731) и epaint-0.38.0
+    (textures.rs:160 TextureOptions, textures.rs:230 with_mipmap_mode),
+    egui_glow-0.38.0 (painter.rs:575, painter.rs:637)'
+  topics:
+  - egui::Painter::with_clip_rect — обрезка по своей зоне с пересечением
+  - egui::Painter::set_clip_rect — замена clip-области (ломает обрезку списка)
+  - egui::ScrollArea — обрезка содержимого по видимой области
+  - egui::TextureOptions::with_mipmap_mode — мипмапы для уменьшенных текстур
+  - egui::Context::pixels_per_point — фактический масштаб рендера
+  - egui::Context::request_repaint_after — частота кадров анимации
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-egui-painter
+    name: Произвольная отрисовка через egui::Painter
+    decision: нужно
+    rationale: 'Владелец: «текст уезжает вверх при быстрой прокрутке», «фон и таймлайн
+      по спецификации» — и то и другое рисуется вручную: обрезка по зоне, слои фона,
+      тонкая дорожка таймлайна с градиентом и маркером.'
+  - id: C-egui-images
+    name: Загрузка и масштабирование изображений (egui::Context::load_texture)
+    decision: нужно
+    rationale: 'Владелец: «текст и обложки выглядят пиксельными» — растр обложки
+      уменьшается до 34 пикселей, и без мипмапов это лесенка.'
+  - id: C-egui-repaint
+    name: Управление перерисовкой (request_repaint / request_repaint_after)
+    decision: нужно
+    rationale: 'Владелец: «анимация всё ещё дёрганая» — частота кадров задаётся
+      запросом перерисовки, и от неё зависит, дёргается ли картинка.'
+  - id: C-egui-immediate
+    name: Immediate-mode интерфейс (egui + eframe)
+    decision: нужно
+    rationale: 'Владелец: список альбомов с прокруткой и обрезкой строк, наведение
+      на строку и на дорожку таймлайна — всё это состояние immediate-mode интерфейса.'
+  recorded_at: '2026-12-08T09:10:00+00:00'
+- id: SRC-006-02
+  phase: интервью
+  kind: api
+  title: eframe 0.38.0 и winit 0.30 — окно, масштаб и сглаживание
+  findings: 'NativeOptions в eframe 0.38 задаёт окно через viewport: ViewportBuilder
+    (с inner_size, min_inner_size) и отдельно — multisampling: u16 (по умолчанию 0).
+    Масштаб окна приходит из winit (scale_factor окна) и автоматически становится
+    pixels_per_point egui, то есть при включённом HiDPI рендер идёт в натуральную
+    величину, а при выключенном — в масштабе 1:1; отдельного «коэффициента
+    уменьшения» в плеере нет и задавать его не нужно. Взято: проверить фактическое
+    pixels_per_point в снимке, а для резкости линий HUD включить MSAA (multisampling),
+    потому что egui сглаживает только свои заливки, а тонкие линии и окружности
+    рисуются геометрией. Второе: ViewportBuilder::with_dpr — если он задан, он
+    переопределяет масштаб окна; в плеере он не используется.'
+  url: https://docs.rs/eframe/0.38.0/eframe/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: eframe max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/eframe/0.38.0 отдаёт 200; API сверен по локальным исходникам
+    eframe-0.38.0/src/epi.rs:325 (NativeOptions: viewport, multisampling, depth_buffer,
+    stencil_buffer) и winit-0.30 (scale_factor окна)'
+  topics:
+  - eframe::NativeOptions — окно и multisampling
+  - egui::ViewportBuilder::with_dpr — переопределение масштаба
+  - winit scale_factor — источник pixels_per_point
+  deprecated_apis: []
+  applies_to:
+  - package: eframe
+    version: 0.38.0
+  recorded_at: '2026-12-08T09:10:00+00:00'

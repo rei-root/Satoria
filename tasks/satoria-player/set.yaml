@@ -8,6 +8,8 @@ members:
   depends_on: []
 - task_id: 005-satoria-defects
   depends_on: []
+- task_id: 006-satoria-polish
+  depends_on: []
 cohesion_decision: связные
 split_into: []
 state: null

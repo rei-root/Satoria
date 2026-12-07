@@ -1,0 +1,27 @@
+# Слой integration задачи 006-satoria-polish.
+# Проверки собранного бинаря и границ продукта.
+- id: T006_int_dependencies
+  layer: integration
+  covers: [R6, AC8]
+  file: tests/integration/test_visual_polish.py
+  fn: test_dependency_list_is_unchanged
+- id: T006_int_palette_contrast
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_visual_polish.py
+  fn: test_palette_stays_readable_after_the_theme_change
+- id: T006_int_background_layers
+  layer: integration
+  covers: [R5, AC6]
+  file: tests/integration/test_visual_polish.py
+  fn: test_background_layers_are_part_of_the_build
+- id: T006_int_clip_not_replaced
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_visual_polish.py
+  fn: test_clip_areas_are_never_replaced
+- id: T006_int_binary_answers
+  layer: integration
+  covers: [R6]
+  file: tests/integration/test_visual_polish.py
+  fn: test_binary_still_answers_without_display

@@ -1,0 +1,67 @@
+# Слой unit задачи 006-satoria-polish.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T006_unit_row_clip
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish.py
+  fn: test_row_text_is_clipped_by_visible_area
+- id: T006_unit_zone_clip
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish.py
+  fn: test_zone_clip_is_bounded_by_visible_area
+- id: T006_unit_mipmaps
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish.py
+  fn: test_textures_are_loaded_with_mipmaps
+- id: T006_unit_frame_interpolation
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_polish.py
+  fn: test_analysis_frames_are_interpolated
+- id: T006_unit_density_gradual
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish.py
+  fn: test_density_changes_gradually
+- id: T006_unit_hidden_particles
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish.py
+  fn: test_hidden_particles_are_not_visible
+- id: T006_unit_tempo_phase
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish.py
+  fn: test_tempo_change_does_not_jump_the_phase
+- id: T006_unit_tempo_smoothed
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish.py
+  fn: test_tempo_is_smoothed
+- id: T006_unit_skipped_frame
+  layer: unit
+  covers: [R3, R4, AC5]
+  file: tests/unit/test_polish.py
+  fn: test_skipped_frame_keeps_the_phase_continuous
+- id: T006_unit_backdrop_spec
+  layer: unit
+  covers: [R5, AC6]
+  file: tests/unit/test_polish.py
+  fn: test_background_layers_follow_the_specification
+- id: T006_unit_backdrop_bounds
+  layer: unit
+  covers: [R5, AC6]
+  file: tests/unit/test_polish.py
+  fn: test_background_elements_stay_inside_the_window
+- id: T006_unit_backdrop_narrow
+  layer: unit
+  covers: [R5, R6, AC6]
+  file: tests/unit/test_polish.py
+  fn: test_narrow_window_has_fewer_background_symbols
+- id: T006_unit_timeline_geometry
+  layer: unit
+  covers: [R5, AC7]
+  file: tests/unit/test_polish.py
+  fn: test_timeline_geometry_matches_the_specification

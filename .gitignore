@@ -1,5 +1,6 @@
 # Материалы визуальной спецификации — только входные данные, в репозиторий не попадают.
 music_player_visual_specification.pdf
+music_player_background_animation_and_timeline.pdf
 screen_player.PNG
 
 # Сборка Rust и кэши тестов.
