@@ -23,3 +23,13 @@ def test_accent_from_pixels_follows_dominant_hue(project_root):
 def test_text_on_accent_picks_readable_variant(project_root):
     """На акценте выбирается читаемый цвет текста (R9)."""
     cargo_test(project_root, "theme::tests::text_on_accent_picks_readable_variant")
+
+
+def test_accent_is_readable_on_panels(project_root):
+    """Акцент по обложке читается и на панели: не ниже 4.5:1 (R7, R9)."""
+    cargo_test(project_root, "theme::tests::accent_is_readable_on_panels")
+
+
+def test_panel_surface_is_lighter_than_background(project_root):
+    """Панель светлее фона — на ней акцент и текст darker (R9)."""
+    cargo_test(project_root, "theme::tests::panel_surface_is_lighter_than_background")

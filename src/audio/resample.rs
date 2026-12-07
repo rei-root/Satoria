@@ -87,6 +87,28 @@ impl Resampler {
         self.input.len()
     }
 
+    /// Текущая позиция чтения в потоке файла.
+    pub fn position(&self) -> f64 {
+        self.pos
+    }
+
+    /// Сколько сэмплов файла не хватает, чтобы выдать `frames` сэмплов устройства.
+    ///
+    /// Ровно столько и надо забрать из кольцевого буфера: больше — значит
+    /// кольцевой буфер пустеет быстрее, чем декодер его наполняет, и звук
+    /// начинает рваться.
+    pub fn missing(&self, frames: usize) -> usize {
+        if self.ratio <= 0.0 {
+            return 0;
+        }
+        let end = self.pos + frames as f64 * self.ratio;
+        // Последний нужный сэмпл — сосед последнего окна: он берётся для
+        // интерполяции, поэтому одного «края» окна мало.
+        let exclusive = end.floor() as i64 + 1;
+        let have = self.base as i64 + self.input.len() as i64;
+        (exclusive - have).max(0) as usize
+    }
+
     /// Сбросить состояние: следующий трек начинается с нуля.
     pub fn reset(&mut self) {
         self.pos = 0.0;
@@ -232,6 +254,18 @@ mod tests {
             (measured - tone_hz).abs() < 3.0,
             "частота после ресемплинга: {measured} Гц"
         );
+    }
+
+    #[test]
+    fn missing_reports_exactly_what_is_needed() {
+        let mut resampler = Resampler::new();
+        resampler.set_ratio(48_000, 48_000, 1.0);
+        // Два сэмпла устройства — это сэмплы 0, 1 и сосед для интерполяции.
+        assert_eq!(resampler.missing(2), 3);
+        resampler.push(&[1.0f32, 2.0]);
+        assert_eq!(resampler.missing(2), 1, "один сэмпл ещё нужен");
+        let _ = resampler.next();
+        assert_eq!(resampler.missing(2), 2, "один сэмпл ушёл — нужно два");
     }
 
     #[test]

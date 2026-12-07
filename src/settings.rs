@@ -8,6 +8,43 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+/// Откуда берётся акцент оформления.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccentSource {
+    /// Из обложки текущего трека — по умолчанию.
+    Cover,
+    /// Из фиксированной темы.
+    Theme,
+}
+
+impl AccentSource {
+    /// Все варианты в порядке показа в настройках.
+    pub const ALL: [AccentSource; 2] = [AccentSource::Cover, AccentSource::Theme];
+
+    /// Подпись в интерфейсе.
+    pub fn label(self) -> &'static str {
+        match self {
+            AccentSource::Cover => "с обложки",
+            AccentSource::Theme => "стандартная тема",
+        }
+    }
+
+    /// Имя для сохранения настроек.
+    pub fn name(self) -> &'static str {
+        match self {
+            AccentSource::Cover => "Cover",
+            AccentSource::Theme => "Theme",
+        }
+    }
+
+    /// Источник по имени (из сохранённых настроек).
+    pub fn from_name(name: &str) -> Option<Self> {
+        AccentSource::ALL
+            .into_iter()
+            .find(|source| source.name().eq_ignore_ascii_case(name))
+    }
+}
+
 /// Сохраняемые настройки и состояние.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -21,10 +58,14 @@ pub struct Settings {
     pub speed: f32,
     /// Название темы.
     pub theme: String,
+    /// Откуда берётся акцент: с обложки или из темы.
+    pub accent_source: String,
     /// Режим визуализации.
     pub viz_mode: String,
     /// Уменьшить анимацию.
     pub reduce_motion: bool,
+    /// Зависимость визуала от темпа трека.
+    pub tempo_reactive: bool,
     /// Ширина окна.
     pub window_width: f32,
     /// Высота окна.
@@ -43,8 +84,10 @@ impl Default for Settings {
             volume: 0.8,
             speed: 1.0,
             theme: "Neon".to_string(),
+            accent_source: AccentSource::Cover.name().to_string(),
             viz_mode: "Waveform".to_string(),
             reduce_motion: false,
+            tempo_reactive: true,
             window_width: 1280.0,
             window_height: 760.0,
             window_x: None,
@@ -95,8 +138,10 @@ impl Settings {
             "volume": self.volume,
             "speed": self.speed,
             "theme": self.theme,
+            "accent_source": self.accent_source,
             "viz_mode": self.viz_mode,
             "reduce_motion": self.reduce_motion,
+            "tempo_reactive": self.tempo_reactive,
             "window": {
                 "width": self.window_width,
                 "height": self.window_height,
@@ -128,11 +173,17 @@ impl Settings {
         if let Some(value) = raw.get("theme").and_then(Value::as_str) {
             settings.theme = value.to_string();
         }
+        if let Some(value) = raw.get("accent_source").and_then(Value::as_str) {
+            settings.accent_source = value.to_string();
+        }
         if let Some(value) = raw.get("viz_mode").and_then(Value::as_str) {
             settings.viz_mode = value.to_string();
         }
         if let Some(value) = raw.get("reduce_motion").and_then(Value::as_bool) {
             settings.reduce_motion = value;
+        }
+        if let Some(value) = raw.get("tempo_reactive").and_then(Value::as_bool) {
+            settings.tempo_reactive = value;
         }
         if let Some(window) = raw.get("window") {
             if let Some(value) = window.get("width").and_then(Value::as_f64) {
@@ -172,13 +223,38 @@ mod tests {
         settings.last_position = 42.5;
         settings.volume = 0.35;
         settings.theme = "Blue".to_string();
+        settings.accent_source = "Theme".to_string();
         settings.viz_mode = "Spectrum".to_string();
         settings.reduce_motion = true;
+        settings.tempo_reactive = false;
         settings.window_width = 1000.0;
         settings.window_height = 700.0;
         let restored = Settings::from_json(&settings.to_json());
         assert_eq!(restored, settings);
         assert_eq!(restored.position(), Duration::from_secs_f64(42.5));
+    }
+
+    #[test]
+    fn accent_source_defaults_to_the_cover() {
+        let settings = Settings::default();
+        assert_eq!(
+            AccentSource::from_name(&settings.accent_source),
+            Some(AccentSource::Cover),
+            "по умолчанию акцент берётся с обложки",
+        );
+    }
+
+    #[test]
+    fn accent_source_is_read_by_name() {
+        assert_eq!(
+            AccentSource::from_name("Theme"),
+            Some(AccentSource::Theme)
+        );
+        assert_eq!(
+            AccentSource::from_name("cover"),
+            Some(AccentSource::Cover)
+        );
+        assert_eq!(AccentSource::from_name("неизвестно"), None);
     }
 
     #[test]

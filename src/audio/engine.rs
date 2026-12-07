@@ -24,8 +24,11 @@ type Ring = Arc<Mutex<VecDeque<f32>>>;
 /// Предел буфера: две секунды звука.
 const RING_LIMIT: usize = 96_000;
 
-/// Запас сэмплов в буфере: полсекунды вперёд.
-const TARGET_BUFFER: usize = 24_000;
+/// Запас сэмплов в буфере: около секунды вперёд.
+const TARGET_BUFFER: usize = 48_000;
+
+/// Размер буфера вывода, кадров: около 43 мс при 48 кГц.
+const OUTPUT_BUFFER_FRAMES: u32 = 2048;
 
 /// Звуковой движок плеера.
 pub struct AudioEngine {
@@ -233,8 +236,19 @@ impl AudioEngine {
             .map_err(|e| format!("поток декодирования не запущен: {e}"))?;
         self.worker = Some(worker);
 
-        self.start_stream()?;
+        // Декодер должен наполнить буфер до старта потока вывода: иначе
+        // звук начинается с тишины, а в начале трека слышен провал.
         self.playing.store(true, Ordering::Relaxed);
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
+            if queued >= TARGET_BUFFER {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        self.start_stream()?;
         self.state = PlayerState::Playing;
         self.info = Some(info);
         self.path = Some(path.to_path_buf());
@@ -270,7 +284,11 @@ impl AudioEngine {
             .default_output_config()
             .map_err(|e| device_error("устройство вывода недоступно", &e))?;
         let sample_format = supported.sample_format();
-        let config = supported.config();
+        let mut config = supported.config();
+        // Фиксированный размер буфера: при размере по умолчанию PulseAudio в
+        // первый вызов отдаёт сразу до двух секунд звука, и начало трека
+        // уходит в тишину — ресемплеру нечем заполнить такой блок.
+        config.buffer_size = cpal::BufferSize::Fixed(OUTPUT_BUFFER_FRAMES);
         // Частота устройства — из той же конфигурации, по которой строится
         // поток: иначе ресемплинг считает шаг по одной частоте, а играет по
         // другой.
@@ -509,11 +527,13 @@ impl DecodeContext {
                     }
                     // Декодер не должен обгонять воспроизведение: иначе буфер
                     // переполняется, лишние сэмплы выбрасываются, и позиция
-                    // плеера уезжает вперёд. Держим в буфере полсекунды запаса.
+                    // плеера уезжает вперёд. Пока в буфере запас меньше цели,
+                    // декодер читает быстрее; дальше ждёт столько, сколько
+                    // будет играть этот кусок.
                     let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
-                    if queued > TARGET_BUFFER {
-                        let excess = (queued - TARGET_BUFFER) as f64 / self.file_rate as f64;
-                        std::thread::sleep(Duration::from_secs_f64(excess.min(0.2)));
+                    if queued >= TARGET_BUFFER {
+                        let chunk = samples.len() as f64 / self.file_rate as f64;
+                        std::thread::sleep(Duration::from_secs_f64(chunk.min(0.25)));
                     }
                     if let Ok(mut analysis) = self.analysis_ring.lock() {
                         analysis.extend(samples.iter().copied());
@@ -629,9 +649,10 @@ fn fill_output(data: &mut [f32], state: &OutputState) {
         state.device_rate,
         speed,
     );
-    // Забираем из кольцевого буфера столько сэмплов файла, сколько нужно на
-    // этот блок: шаг ресемплера известен, значит и потребление известно.
-    let needed = (frames as f64 * resampler.ratio()).ceil() as usize + 2;
+    // Забираем из кольцевого буфера ровно столько сэмплов файла, сколько
+    // нужно на этот блок: больше — кольцевой буфер пустеет быстрее, чем
+    // декодер его наполняет.
+    let needed = resampler.missing(frames);
     let mut taken = 0usize;
     if let Ok(mut ring) = state.ring.lock() {
         while taken < needed {

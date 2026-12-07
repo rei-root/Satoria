@@ -24,7 +24,7 @@ use crate::particles::Particles;
 use crate::playlist::Playlists;
 use crate::queue::{Queue, RepeatMode};
 use crate::render;
-use crate::settings::Settings;
+use crate::settings::{AccentSource, Settings};
 use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
@@ -124,10 +124,15 @@ impl SatoriaApp {
         let theme = ThemeKind::from_name(&settings.theme).unwrap_or(ThemeKind::Neon);
         let viz_mode = VizMode::from_name(&settings.viz_mode).unwrap_or(VizMode::Waveform);
         let reduce_motion = settings.reduce_motion || motion::system_reduce_motion();
+        // Акцент по умолчанию берётся с обложки трека; в настройках можно
+        // вернуть фиксированную тему.
+        let theme_from_cover = AccentSource::from_name(&settings.accent_source)
+            .unwrap_or(AccentSource::Cover)
+            == AccentSource::Cover;
         Self {
             palette: Palette::for_theme(theme),
             theme,
-            theme_from_cover: false,
+            theme_from_cover,
             viz_mode,
             particles: Particles::new(0x5A70_1234),
             engine: AudioEngine::new(),
@@ -217,6 +222,9 @@ impl SatoriaApp {
     }
 
     /// Пересчитать акцент темы по обложке.
+    ///
+    /// Акцент проверяется на контраст: как цвет графики — не ниже 3.0 к
+    /// фону, как цвет текста на панели — не ниже 4.5.
     fn apply_cover_accent(&mut self) {
         let Some(pixels) = &self.cover_pixels else {
             return;
@@ -230,7 +238,30 @@ impl SatoriaApp {
             .map(|chunk| (chunk[0], chunk[1], chunk[2]))
             .collect();
         let accent = theme::accent_from_pixels(&samples, self.palette.background);
-        self.palette.accent = accent;
+        let surface = self.palette.surface_on_background();
+        self.palette.accent =
+            theme::ensure_contrast(accent, surface, theme::MIN_TEXT_CONTRAST);
+    }
+
+    /// Источник акцента: с обложки или из фиксированной темы.
+    fn accent_source(&self) -> AccentSource {
+        if self.theme_from_cover {
+            AccentSource::Cover
+        } else {
+            AccentSource::Theme
+        }
+    }
+
+    /// Переключить источник акцента.
+    fn set_accent_source(&mut self, source: AccentSource) {
+        self.theme_from_cover = source == AccentSource::Cover;
+        self.settings.accent_source = source.name().to_string();
+        if self.theme_from_cover {
+            self.apply_cover_accent();
+        } else {
+            self.palette = Palette::for_theme(self.theme);
+        }
+        self.settings_dirty = true;
     }
 
     /// Обновить качество по времени кадра.
@@ -646,7 +677,7 @@ impl SatoriaApp {
                 painter.image(
                     texture.id(),
                     rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                    render::cover_uv(render::texture_size(texture.size()), rect.size()),
                     Color32::WHITE,
                 );
             }
@@ -928,12 +959,13 @@ impl SatoriaApp {
 
         render::panel(painter, rect, 18.0, &palette);
         if let Some(texture) = &self.cover_texture {
+            let inner = rect.shrink(2.0);
             let mut clipped = painter.clone();
-            clipped.set_clip_rect(rect.shrink(2.0));
+            clipped.set_clip_rect(inner);
             clipped.image(
                 texture.id(),
-                rect.shrink(2.0),
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                inner,
+                render::cover_uv(render::texture_size(texture.size()), inner.size()),
                 Color32::WHITE,
             );
         } else {
@@ -1330,12 +1362,12 @@ impl SatoriaApp {
         )
         .clicked()
         {
-            self.theme_from_cover = !self.theme_from_cover;
-            if self.theme_from_cover {
-                self.apply_cover_accent();
+            let source = if self.theme_from_cover {
+                AccentSource::Theme
             } else {
-                self.palette = Palette::for_theme(self.theme);
-            }
+                AccentSource::Cover
+            };
+            self.set_accent_source(source);
         }
     }
 
@@ -1535,8 +1567,16 @@ impl SatoriaApp {
                     let selected = !self.theme_from_cover && self.theme == kind;
                     if ui.selectable_label(selected, kind.label()).clicked() {
                         self.theme = kind;
-                        self.theme_from_cover = false;
-                        self.palette = Palette::for_theme(kind);
+                        self.set_accent_source(AccentSource::Theme);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Акцент");
+                for source in AccentSource::ALL {
+                    let selected = self.accent_source() == source;
+                    if ui.selectable_label(selected, source.label()).clicked() {
+                        self.set_accent_source(source);
                     }
                 }
             });
@@ -1703,6 +1743,7 @@ impl SatoriaApp {
         self.settings.volume = self.engine.volume();
         self.settings.speed = self.engine.speed();
         self.settings.theme = self.theme.name().to_string();
+        self.settings.accent_source = self.accent_source().name().to_string();
         self.settings.viz_mode = self.viz_mode.name().to_string();
         self.settings.reduce_motion = self.reduce_motion;
         self.settings.window_width = self.settings.window_width.max(1.0);

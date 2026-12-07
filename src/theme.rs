@@ -138,6 +138,22 @@ impl Palette {
             shadow: Color32::from_rgba_unmultiplied(0x00, 0x00, 0x00, 0x8C),
         }
     }
+
+    /// Как панель выглядит на фоне: полупрозрачная поверхность поверх фона.
+    ///
+    /// Нужен, чтобы проверить контраст акцента: на панели он темнее, чем на
+    /// чистом фоне.
+    pub fn surface_on_background(&self) -> Color32 {
+        let alpha = self.surface.a() as f32 / 255.0;
+        let mix = |over: u8, under: u8| {
+            (under as f32 + (over as f32 - under as f32) * alpha).round() as u8
+        };
+        Color32::from_rgb(
+            mix(self.surface.r(), self.background.r()),
+            mix(self.surface.g(), self.background.g()),
+            mix(self.surface.b(), self.background.b()),
+        )
+    }
 }
 
 /// Относительная яркость цвета по WCAG.
@@ -411,5 +427,47 @@ mod tests {
     #[test]
     fn accent_from_empty_pixels_falls_back_to_base_accent() {
         assert_eq!(accent_from_pixels(&[], VOID_BLACK), NEON_PINK);
+    }
+
+    #[test]
+    fn panel_surface_is_lighter_than_background() {
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let surface = palette.surface_on_background();
+        assert!(
+            relative_luminance(surface) > relative_luminance(palette.background),
+            "панель должна быть светлее фона",
+        );
+    }
+
+    #[test]
+    fn accent_is_readable_on_panels() {
+        // Акцент по обложке используется и как цвет текста на панели: там он
+        // должен держать 4.5:1.
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let pixels: Vec<(u8, u8, u8)> = (0..500)
+            .map(|index| {
+                if index % 10 == 0 {
+                    (0x22, 0xC0, 0x33)
+                } else {
+                    (0xFF, 0x40, 0xC0)
+                }
+            })
+            .collect();
+        let surface = palette.surface_on_background();
+        let accent = ensure_contrast(
+            accent_from_pixels(&pixels, palette.background),
+            surface,
+            MIN_TEXT_CONTRAST,
+        );
+        assert!(
+            contrast_ratio(accent, surface) >= MIN_TEXT_CONTRAST,
+            "акцент на панели: {}",
+            contrast_ratio(accent, surface)
+        );
+        assert!(
+            contrast_ratio(accent, palette.background) >= MIN_GRAPHIC_CONTRAST,
+            "акцент на фоне: {}",
+            contrast_ratio(accent, palette.background)
+        );
     }
 }

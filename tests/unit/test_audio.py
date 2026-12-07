@@ -78,3 +78,28 @@ def test_resampler_keeps_tone_pitch(project_root):
 def test_decode_thread_stops_on_request(project_root):
     """Поток декодирования выходит по остановке — смена трека не вешает (R6)."""
     cargo_test(project_root, "audio::engine::tests::decode_thread_stops_on_request")
+
+
+def test_id3v2_picture_is_found(project_root):
+    """Встроенная обложка mp3 (фрейм APIC) находится (R3)."""
+    cargo_test(project_root, "audio::artwork::tests::id3v2_picture_is_found")
+
+
+def test_mp4_picture_is_found(project_root):
+    """Встроенная обложка m4a (атом covr) находится (R3)."""
+    cargo_test(project_root, "audio::artwork::tests::mp4_picture_is_found")
+
+
+def test_file_without_picture_has_none(project_root):
+    """Файл без обложки не выдумывает её (R3)."""
+    cargo_test(project_root, "audio::artwork::tests::file_without_picture_has_none")
+
+
+def test_extracted_picture_is_a_decodable_cover(project_root):
+    """Найденная обложка декодируется как картинка (R3)."""
+    cargo_test(project_root, "audio::artwork::tests::extracted_picture_is_a_decodable_cover")
+
+
+def test_jpeg_cover_is_decoded(project_root):
+    """JPEG-обложка декодируется: в mp3 и m4a картинка именно JPEG (R3)."""
+    cargo_test(project_root, "cover::tests::jpeg_cover_is_decoded")

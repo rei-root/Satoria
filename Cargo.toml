@@ -39,7 +39,8 @@ rustfft = "6.4"
 ignore = "0.4"
 serde_json = "1"
 rfd = "0.18"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# image: JPEG нужен для встроенных обложек (mp3 APIC, m4a covr) — они JPEG.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [profile.release]
 opt-level = 3

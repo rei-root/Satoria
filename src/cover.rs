@@ -148,4 +148,16 @@ mod tests {
     fn missing_directory_yields_no_sidecar() {
         assert!(find_sidecar(Path::new("/nonexistent-directory-for-satoria")).is_none());
     }
+
+    #[test]
+    fn jpeg_cover_is_decoded() {
+        // Встроенные обложки в mp3 и m4a — это JPEG: без поддержки JPEG
+        // картинка не декодируется вовсе.
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cover.jpg");
+        let bytes = std::fs::read(&fixture).expect("фикстура должна читаться");
+        let (rgba, width, height) = decode_rgba(&bytes).expect("JPEG должен декодироваться");
+        assert!(width > 0 && height > 0);
+        assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
+    }
 }

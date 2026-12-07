@@ -16,6 +16,8 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag};
 use symphonia::core::units;
 
+use crate::audio::artwork;
+
 /// Метаданные трека.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackInfo {
@@ -93,6 +95,12 @@ pub fn probe(path: &Path) -> Result<TrackInfo, String> {
                 info.artwork = Some(visual.data.to_vec());
             }
         }
+    }
+    // symphonia отдаёт встроенную картинку только для FLAC: для mp3 и m4a
+    // список visuals пустой, поэтому эти контейнеры разбираются своими
+    // силами (см. audio::artwork).
+    if info.artwork.is_none() {
+        info.artwork = artwork::embedded_artwork(path);
     }
     Ok(info)
 }
