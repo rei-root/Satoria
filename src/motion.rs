@@ -13,6 +13,44 @@ use std::path::PathBuf;
 /// Переменная окружения, принудительно уменьшающая движение.
 pub const ENV_VAR: &str = "SATORIA_REDUCE_MOTION";
 
+/// Время сглаживания темпа, с: скорость анимации меняется плавно.
+pub const TEMPO_SMOOTHING: f32 = 0.8;
+
+/// Максимальный шаг часов, с: после долгого простоя фаза не прыгает.
+pub const MAX_FRAME_STEP: f32 = 2.0;
+
+/// Часы декоративной анимации: фаза и сглаженный темп.
+///
+/// Темп меняет только скорость движения: фаза копится по реальному времени,
+/// поэтому смена оценки темпа не сдвигает картинку (владелец: «подстройка
+/// под темп сделала анимацию ещё дёрганнее»).
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+    /// Фаза анимации.
+    pub phase: f32,
+    /// Сглаженный множитель темпа.
+    pub tempo: f32,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self { phase: 0.0, tempo: 1.0 }
+    }
+}
+
+impl Clock {
+    /// Продвинуть часы на `dt` секунд; `target` — целевой множитель темпа.
+    ///
+    /// `dt` — реальное время кадра: пропущенный кадр не сдвигает картинку,
+    /// потому что фаза считается по времени, а не по кадрам.
+    pub fn advance(&mut self, dt: f32, target: f32) {
+        let dt = dt.clamp(0.0, MAX_FRAME_STEP);
+        let alpha = 1.0 - (-dt / TEMPO_SMOOTHING).exp();
+        self.tempo += (target - self.tempo) * alpha;
+        self.phase += dt * self.tempo;
+    }
+}
+
 /// Включено ли уменьшение движения.
 pub fn system_reduce_motion() -> bool {
     if let Ok(value) = std::env::var(ENV_VAR) {
@@ -78,5 +116,46 @@ mod tests {
         assert_eq!(animations_disabled_in("[Settings]\ngtk-enable-animations=true\n"), Some(false));
         assert_eq!(animations_disabled_in("[Settings]\ngtk-theme-name=Adwaita\n"), None);
         assert_eq!(animations_disabled_in(""), None);
+    }
+
+    #[test]
+    fn tempo_change_does_not_jump_the_phase() {
+        // Резкая смена оценки темпа меняет скорость, а не положение фазы:
+        // картинка не смещается (владелец: «темп не должен вносить рывки»).
+        let mut clock = Clock::default();
+        clock.advance(0.5, 1.0);
+        let before = clock.phase;
+        clock.advance(0.016, 2.0);
+        let step = clock.phase - before;
+        assert!(step < 0.05, "фаза прыгнула на {step}");
+    }
+
+    #[test]
+    fn tempo_is_smoothed() {
+        let mut clock = Clock::default();
+        clock.advance(0.016, 2.0);
+        assert!(
+            clock.tempo < 1.1,
+            "темп должен сглаживаться, а не прыгать: {}",
+            clock.tempo
+        );
+        for _ in 0..200 {
+            clock.advance(0.016, 2.0);
+        }
+        assert!(clock.tempo > 1.9, "темп должен дойти до цели: {}", clock.tempo);
+    }
+
+    #[test]
+    fn skipped_frame_keeps_the_phase_continuous() {
+        // Пропущенный кадр не должен сдвигать фазу: она считается по
+        // реальному времени.
+        let mut smooth = Clock::default();
+        let mut skipped = Clock::default();
+        smooth.advance(0.0, 1.0);
+        skipped.advance(0.0, 1.0);
+        smooth.advance(1.0, 1.0);
+        skipped.advance(0.5, 1.0);
+        skipped.advance(0.5, 1.0);
+        assert!((smooth.phase - skipped.phase).abs() < 1e-5);
     }
 }

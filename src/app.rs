@@ -19,7 +19,7 @@ use crate::cover::{self, CoverKind};
 use crate::icons::{Icon, IconSet};
 use crate::layout::{self, Breakpoint, LayoutMetrics};
 use crate::library::{self, Library, Track};
-use crate::motion;
+use crate::motion::{self, Clock};
 use crate::particles::Particles;
 use crate::playlist::Playlists;
 use crate::queue::{Queue, RepeatMode};
@@ -116,7 +116,12 @@ pub struct SatoriaApp {
     /// Когда последний раз сохранялись настройки.
     last_save: Instant,
     /// Множитель скорости визуала: темп трека и скорость воспроизведения.
-    tempo: f32,
+    ///
+    /// Фаза и сглаженный темп живут в часах анимации: темп меняет только
+    /// скорость движения, но не сдвигает картинку.
+    motion: Clock,
+    /// Время декоративной анимации: стоит, когда движение уменьшено.
+    motion_time: f32,
 }
 
 impl SatoriaApp {
@@ -168,7 +173,8 @@ impl SatoriaApp {
             settings_dirty: false,
             fullscreen: false,
             last_save: Instant::now(),
-            tempo: 1.0,
+            motion: Clock::default(),
+            motion_time: 0.0,
         }
     }
 
@@ -291,6 +297,16 @@ impl SatoriaApp {
         self.started.elapsed().as_secs_f32()
     }
 
+    /// Фаза декоративной анимации.
+    ///
+    /// Это не «время × темп», а интеграл темпа по реальному времени: темп
+    /// меняет скорость движения, но не сдвигает картинку. Поэтому смена
+    /// оценки темпа не даёт рывка (владелец: «подстройка под темп сделала
+    /// анимацию ещё дёрганнее»).
+    fn phase(&self) -> f32 {
+        self.motion.phase
+    }
+
     /// Показать сообщение в зоне уведомлений.
     ///
     /// Сообщение исчезает само: висящее сообщение закрывает пол-экрана.
@@ -346,7 +362,7 @@ impl SatoriaApp {
                 Vec2::new(rect.width(), wave_height),
             ),
             self.palette.accent,
-            self.elapsed() * 0.25 * self.tempo,
+            self.phase() * 0.25,
             0.8,
         );
         if !self.reduce_motion {
@@ -1211,7 +1227,7 @@ impl SatoriaApp {
                 palette.accent_secondary.b(),
                 if playing { 0xB0 } else { 0x70 },
             ),
-            self.elapsed() * 0.25 * self.tempo,
+            self.phase() * 0.25,
         );
 
         render::panel(painter, rect, 18.0, &palette);
@@ -1344,7 +1360,7 @@ impl SatoriaApp {
                     viz::draw_pulse(
                         painter,
                         inner,
-                        self.elapsed() * self.tempo,
+                        self.phase(),
                         frame.energy,
                         &palette,
                     );
@@ -2025,12 +2041,23 @@ impl SatoriaApp {
 impl eframe::App for SatoriaApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = Instant::now();
-        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
+        // Реальное время кадра: по нему идёт фаза, поэтому пропущенный кадр
+        // не сдвигает картинку.
+        let dt = now
+            .duration_since(self.last_frame)
+            .as_secs_f32()
+            .clamp(0.0, motion::MAX_FRAME_STEP);
         self.last_frame = now;
-        self.tempo = self.tempo_factor();
+        // Темп меняет только скорость анимации, и меняется плавно: иначе
+        // смена оценки темпа дёргала бы картинку.
+        self.motion.advance(dt, self.tempo_factor());
         self.update_quality(dt);
         self.handle_hotkeys(ui.ctx());
 
+        // Время декоративной анимации: при уменьшенной анимации оно стоит.
+        if !self.reduce_motion {
+            self.motion_time = self.elapsed();
+        }
         // Декоративный слой: плотность зависит от площади окна и качества.
         if !self.reduce_motion {
             let rect = self.last_rect;
@@ -2038,7 +2065,7 @@ impl eframe::App for SatoriaApp {
             let capacity = (area * self.quality.particle_factor()).clamp(12.0, 90.0) as usize;
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
-            self.particles.update(self.elapsed(), rect, energy, self.tempo);
+            self.particles.update(self.motion_time, rect, energy, self.motion.tempo);
         }
 
         if let Some(path) = self.pending_file.take() {

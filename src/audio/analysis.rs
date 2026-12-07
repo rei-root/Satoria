@@ -23,6 +23,12 @@ pub const TEMPO_MIN: f32 = 60.0;
 /// Верхняя граница темпа.
 pub const TEMPO_MAX: f32 = 190.0;
 
+/// На сколько ударов в минуту темп меняется за один шаг оценки.
+///
+/// Оценка темпа приходит пачками; без ограничения темп прыгал бы между
+/// значениями, а скорость анимации скакала вместе с ним.
+pub const MAX_BPM_STEP: f32 = 1.5;
+
 /// Кадр анализа: всё, что нужно нарисовать.
 #[derive(Clone, Debug, Default)]
 pub struct AnalysisFrame {
@@ -108,7 +114,11 @@ impl TempoTracker {
             self.bpm = if self.bpm <= 0.0 {
                 estimate
             } else {
-                self.bpm * 0.7 + estimate * 0.3
+                // Темп не должен прыгать: шаг ограничен, поэтому скорость
+                // анимации меняется плавно, а не рывком.
+                let smoothed = self.bpm * 0.85 + estimate * 0.15;
+                let step = (smoothed - self.bpm).clamp(-MAX_BPM_STEP, MAX_BPM_STEP);
+                self.bpm + step
             };
         }
         self.bpm
