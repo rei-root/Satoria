@@ -930,12 +930,11 @@ impl SatoriaApp {
             .flatten()
         {
             Some(texture) => {
-                painter.image(
-                    texture.id(),
-                    rect,
-                    render::cover_uv(render::texture_size(texture.resolution()), rect.size()),
-                    Color32::WHITE,
-                );
+                // Миниатюра тоже показывает обложку целиком: пропорции
+                // сохраняются, лишнее не обрезается.
+                let source = render::texture_size(texture.resolution());
+                let frame = render::contain_rect(source, rect);
+                painter.image(texture.id(), frame, render::full_uv(), Color32::WHITE);
             }
             None => {
                 // Заглушка-миниатюра: рисуется сама нота, без обрезки.
@@ -1256,20 +1255,30 @@ impl SatoriaApp {
         let palette = self.palette;
         let playing = self.engine.state() == PlayerState::Playing;
 
+        // Кадр подстраивается под пропорции обложки: вся картинка видна
+        // целиком, ничего не обрезается (владелец: «обложка криво обрезается»).
+        let card = match &self.cover_texture {
+            Some(texture) => render::contain_rect(
+                render::texture_size(texture.resolution()),
+                rect,
+            ),
+            None => rect,
+        };
+
         // Ореол за карточкой — мягкий свет изнутри композиции.
         render::halo(
             painter,
-            rect.center(),
-            rect.width() * 0.62,
+            card.center(),
+            card.width() * 0.62,
             palette.accent,
             if playing { 1.0 } else { 0.5 },
         );
 
         // Кольцо с засечками — позади карточки, как HUD-декор.
-        let ring_radius = rect.width() * 0.58;
+        let ring_radius = card.width() * 0.58;
         render::ring_marks(
             painter,
-            rect.center(),
+            card.center(),
             ring_radius,
             Color32::from_rgba_unmultiplied(
                 palette.accent_secondary.r(),
@@ -1280,36 +1289,31 @@ impl SatoriaApp {
             self.phase() * 0.25,
         );
 
-        render::panel(painter, rect, 18.0, &palette);
+        render::panel(painter, card, 18.0, &palette);
         if let Some(texture) = &self.cover_texture {
-            let inner = rect.shrink(2.0);
+            let inner = card.shrink(2.0);
             let clipped = painter.with_clip_rect(inner);
-            clipped.image(
-                texture.id(),
-                inner,
-                render::cover_uv(render::texture_size(texture.resolution()), inner.size()),
-                Color32::WHITE,
-            );
+            clipped.image(texture.id(), inner, render::full_uv(), Color32::WHITE);
         } else {
             // Обложки нет — стандартная заглушка.
             // Заглушка занимает всю карточку: у неё своя рамка.
             self.icons.draw(
                 painter,
-                rect.center(),
-                rect.width(),
+                card.center(),
+                card.width(),
                 Icon::NoCoverFull,
                 palette.accent,
             );
         }
 
         let glow = if playing { 1.0 } else { 0.45 };
-        render::glow_rect(painter, rect, 18.0, palette.accent, glow);
+        render::glow_rect(painter, card, 18.0, palette.accent, glow);
         // У заглушки своя рамка — второй контур не нужен.
         if self.cover_texture.is_some() {
             // Сегментированный неоновый контур: контур деликатный, с разрывами.
             render::dashed_outline(
                 painter,
-                rect.shrink(1.0),
+                card.shrink(1.0),
                 18.0,
                 palette.accent,
                 1.6,

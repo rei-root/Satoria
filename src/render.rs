@@ -58,6 +58,26 @@ pub fn cover_uv(source: Vec2, target: Vec2) -> Rect {
     }
 }
 
+/// Прямоугольник, в который картинка вписывается целиком.
+///
+/// Обложка показывается целиком: пропорции сохраняются, а кадр
+/// подстраивается под пропорции картинки. Это «contain», а не «cover».
+pub fn contain_rect(source: Vec2, target: Rect) -> Rect {
+    if source.x <= 0.0 || source.y <= 0.0 || target.width() <= 0.0 || target.height() <= 0.0 {
+        return target;
+    }
+    // Масштаб берётся по ограничивающей стороне: картинка вписывается целиком
+    // и пропорции не ломаются.
+    let scale = (target.width() / source.x).min(target.height() / source.y);
+    let size = Vec2::new(source.x * scale, source.y * scale);
+    Rect::from_center_size(target.center(), size)
+}
+
+/// Полный прямоугольник UV: вся текстура без обрезки.
+pub fn full_uv() -> Rect {
+    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+}
+
 /// Полупрозрачная панель: тень, поверхность, тонкая граница.
 pub fn panel(painter: &Painter, rect: Rect, radius: f32, palette: &Palette) {
     painter.rect_filled(
@@ -339,6 +359,26 @@ mod tests {
         let clipped = clipped_zone(inside, visible);
         assert_eq!(clipped.height(), 16.0);
         assert!(clipped.intersect(visible).width() <= clipped.width());
+    }
+
+    #[test]
+    fn contain_rect_keeps_the_whole_picture() {
+        // Вся обложка видна целиком: кадр подстраивается под пропорции.
+        let target = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(200.0, 200.0));
+        let wide = contain_rect(Vec2::new(400.0, 200.0), target);
+        assert!((wide.width() / wide.height() - 2.0).abs() < 1e-4, "пропорции сломаны");
+        assert!(wide.width() <= target.width() + 1e-4);
+        assert!(wide.height() <= target.height() + 1e-4);
+        // Кадр остаётся внутри отведённой области.
+        assert!(target.contains_rect(wide));
+        // Квадратная обложка занимает отведённое место целиком.
+        let square = contain_rect(Vec2::new(400.0, 400.0), target);
+        assert!((square.width() - 200.0).abs() < 1e-4);
+        assert!((square.height() - 200.0).abs() < 1e-4);
+        // Узкая обложка вписывается по ширине.
+        let tall = contain_rect(Vec2::new(100.0, 400.0), target);
+        assert!((tall.width() - 50.0).abs() < 1e-4);
+        assert!((tall.height() - 200.0).abs() < 1e-4);
     }
 
     #[test]
