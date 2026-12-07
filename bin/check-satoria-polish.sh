@@ -69,8 +69,9 @@ PY
 ./target/release/satoria --help >/dev/null
 
 step "7/8 фон в простое не съедает ядро"
+# Замер в простое: без звука и без библиотеки — только декоративный слой.
 env -u WAYLAND_DISPLAY DISPLAY="${DISPLAY:-:1}" ./target/release/satoria \
-    tests/fixtures/tone.wav >/tmp/satoria-oracle.log 2>&1 &
+    >/tmp/satoria-oracle.log 2>&1 &
 APP_PID=$!
 sleep 8
 if ! kill -0 "$APP_PID" 2>/dev/null; then
@@ -89,7 +90,7 @@ import sys
 start, end = float(sys.argv[1]), float(sys.argv[2])
 ticks = os.sysconf("SC_CLK_TCK")
 used = (end - start) / ticks / 10.0 * 100.0
-assert used < 3.0, f"фон в простое съел {used:.1f}% ядра"
+assert used < 2.5, f"фон в простое съел {used:.1f}% ядра"
 print(f"фон в простое: {used:.2f}% ядра")
 PY
 fi
