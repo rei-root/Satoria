@@ -1192,8 +1192,8 @@ impl SatoriaApp {
 
     /// Уведомление в своей зоне: по центру, с многоточием.
     ///
-    /// Зона отдельная от футера, поэтому сообщение не заходит на соседние
-    /// элементы ни при какой ширине окна.
+    /// Зона отдельная от футера: своя подложка отделяет сообщение от нижней
+    /// строки, поэтому ошибка не читается частью футера.
     fn draw_notification(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
         let Some(text) = self.notification_text() else {
@@ -1202,6 +1202,18 @@ impl SatoriaApp {
         let font = FontId { size: 12.0, family: FontFamily::Proportional };
         let painter = ui.painter();
         let inner = rect.shrink(4.0);
+        // Своя подложка: уведомление визуально отделено от футера.
+        painter.rect_filled(
+            inner,
+            render::corner(8.0),
+            palette.surface_alt.gamma_multiply(0.75),
+        );
+        painter.rect_stroke(
+            inner,
+            render::corner(8.0),
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
         // Текст по центру своей зоны, длинный — обрезан с многоточием.
         let shown = fit_text(
             painter,
@@ -1211,12 +1223,12 @@ impl SatoriaApp {
                 family: FontFamily::Proportional,
             },
             palette.accent_secondary,
-            inner.width(),
+            inner.width() - 12.0,
         );
         let galley = painter.layout(shown, font, palette.accent_secondary, f32::INFINITY);
         let x = inner.center().x - galley.size().x * 0.5;
         let clipped = painter.with_clip_rect(inner);
-        clipped.galley(Pos2::new(x, inner.top()), galley, palette.accent_secondary);
+        clipped.galley(Pos2::new(x, inner.center().y - galley.size().y * 0.5), galley, palette.accent_secondary);
     }
 
     /// Текст уведомления, если оно ещё не исчезло.
@@ -1692,47 +1704,39 @@ impl SatoriaApp {
         }
     }
 
-    /// Нижняя строка: статус, путь к файлу, кнопки.
+    /// Нижняя строка: путь к файлу и кнопки.
     ///
-    /// Зоны считаются от правого края, поэтому элементы не наезжают друг на
-    /// друга: иконки справа, поле пути рядом с ними, статус — на оставшемся
-    /// месте.
+    /// Отдельной зоны статуса нет: она занимала место поля пути и налезала на
+    /// него. Поле ввода занимает всё освободившееся место, а ошибки идут в
+    /// зону уведомлений над футером.
     fn draw_footer(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
         let painter = ui.painter().clone();
         let button_size = 26.0;
         let gap = 6.0;
+        let layout = footer_layout(rect, button_size, gap);
         let icon_y = rect.center().y - button_size * 0.5;
 
         // Иконки справа: полный экран, настройки, открыть файл, добавить папку.
-        let mut icon_x = rect.right() - 4.0 - button_size;
-        let fullscreen_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
-        icon_x -= button_size + gap;
-        let settings_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
-        icon_x -= button_size + gap;
-        let open_file_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
-        icon_x -= button_size + gap;
-        let add_folder_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
+        let fullscreen_rect = Rect::from_min_size(
+            Pos2::new(layout.icons.right() - button_size, icon_y),
+            Vec2::splat(button_size),
+        );
+        let settings_rect = Rect::from_min_size(
+            Pos2::new(fullscreen_rect.left() - button_size - gap, icon_y),
+            Vec2::splat(button_size),
+        );
+        let open_file_rect = Rect::from_min_size(
+            Pos2::new(settings_rect.left() - button_size - gap, icon_y),
+            Vec2::splat(button_size),
+        );
+        let add_folder_rect = Rect::from_min_size(
+            Pos2::new(open_file_rect.left() - button_size - gap, icon_y),
+            Vec2::splat(button_size),
+        );
 
-        // Ручной ввод пути и кнопка «Открыть» — левее иконок.
-        let open_button_width = 70.0;
-        let input_width = 210.0;
-        let open_rect = Rect::from_min_size(
-            Pos2::new(
-                add_folder_rect.left() - 10.0 - open_button_width,
-                rect.center().y - 12.0,
-            ),
-            Vec2::new(open_button_width, 24.0),
-        );
-        let input_rect = Rect::from_min_size(
-            Pos2::new(open_rect.left() - 8.0 - input_width, rect.center().y - 12.0),
-            Vec2::new(input_width, 24.0),
-        );
-        // Статус занимает всё, что осталось слева.
-        let status_rect = Rect::from_min_size(
-            Pos2::new(rect.left() + 4.0, rect.center().y - 12.0),
-            Vec2::new((input_rect.left() - rect.left() - 12.0).max(40.0), 24.0),
-        );
+        let open_rect = layout.open_button;
+        let input_rect = layout.path_input;
 
         if icon_at(
             ui,
@@ -1805,7 +1809,7 @@ impl SatoriaApp {
             input_ui.add(
                 egui::TextEdit::singleline(&mut self.manual_path)
                     .hint_text("путь к файлу или папке")
-                    .desired_width(input_width - 8.0),
+                    .desired_width(input_rect.width() - 8.0),
             );
         }
 
@@ -1840,17 +1844,8 @@ impl SatoriaApp {
             }
         }
 
-        // Устройство вывода: в футере, в своей зоне слева.
-        let clipped = painter.with_clip_rect(status_rect);
-        if let Some(device) = self.engine.device_name() {
-            clipped.text(
-                status_rect.left_top(),
-                egui::Align2::LEFT_TOP,
-                format!("устройство: {device}"),
-                FontId { size: 11.0, family: FontFamily::Monospace },
-                palette.text_muted,
-            );
-        }
+        // Устройство вывода в футер не выводится: зона статуса исчезла, а её
+        // место отдано полю ввода пути.
         if self.show_settings {
             self.draw_settings(ui);
         }
@@ -2158,6 +2153,63 @@ pub const NOTIFICATION_TTL: Duration = Duration::from_secs(4);
 /// замена clip-области такого не даёт — поэтому здесь именно пересечение.
 fn row_painter(painter: &Painter, zone: Rect) -> Painter {
     painter.with_clip_rect(render::clipped_zone(zone, painter.clip_rect()))
+}
+
+/// Минимальная ширина поля ввода пути, px.
+pub const PATH_INPUT_MIN_WIDTH: f32 = 160.0;
+
+/// Максимальная ширина поля ввода пути, px.
+pub const PATH_INPUT_MAX_WIDTH: f32 = 460.0;
+
+/// Раскладка футера: иконки справа, кнопка «Открыть» и поле ввода пути.
+///
+/// Отдельной зоны статуса нет: она занимала место поля ввода и налезала на
+/// него (владелец: «текст устройства заходит на строку ручного ввода пути»).
+/// Поле ввода берёт всё освободившееся место, а ошибки выводятся в зону
+/// уведомлений над футером.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FooterLayout {
+    /// Полоса иконок справа.
+    pub icons: Rect,
+    /// Кнопка «Открыть».
+    pub open_button: Rect,
+    /// Поле ввода пути.
+    pub path_input: Rect,
+}
+
+/// Посчитать раскладку футера.
+pub fn footer_layout(rect: Rect, button_size: f32, gap: f32) -> FooterLayout {
+    let icons_width = button_size * 4.0 + gap * 3.0;
+    let icons = Rect::from_min_size(
+        Pos2::new(
+            rect.right() - icons_width,
+            rect.center().y - button_size * 0.5,
+        ),
+        Vec2::new(icons_width, button_size),
+    );
+    let open_width = 70.0;
+    let open_button = Rect::from_min_size(
+        Pos2::new(icons.left() - 10.0 - open_width, rect.center().y - 12.0),
+        Vec2::new(open_width, 24.0),
+    );
+    // Поле ввода занимает всё, что осталось слева, но не становится
+    // безразмерным: длинный путь иначе растягивает колонку. В узкой колонке
+    // места меньше минимума — тогда поле берёт что есть.
+    let available = (open_button.left() - rect.left() - 8.0).max(0.0);
+    let width = if available >= PATH_INPUT_MIN_WIDTH {
+        available.min(PATH_INPUT_MAX_WIDTH)
+    } else {
+        available
+    };
+    let path_input = Rect::from_min_size(
+        Pos2::new(open_button.left() - 8.0 - width, rect.center().y - 12.0),
+        Vec2::new(width, 24.0),
+    );
+    FooterLayout {
+        icons,
+        open_button,
+        path_input,
+    }
 }
 
 /// Ширина текста в пунктах.
@@ -2509,6 +2561,37 @@ mod tests {
         let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
         let clipped = row_painter(&painter, inside);
         assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn footer_has_no_status_zone_and_gives_room_to_the_path() {
+        // Зона статуса в футере исчезла: поле ввода пути занимает
+        // освободившееся место и больше не отжимается строкой «устройство: …».
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(600.0, 34.0));
+        let layout = footer_layout(rect, 26.0, 6.0);
+        assert!(
+            layout.path_input.left() <= rect.left() + 1.0,
+            "поле ввода отжато зоной статуса: {:?}",
+            layout.path_input
+        );
+        assert!(
+            layout.path_input.width() >= PATH_INPUT_MIN_WIDTH,
+            "поле ввода слишком узкое: {}",
+            layout.path_input.width()
+        );
+        // Кнопка «Открыть» и иконки не наезжают на поле.
+        assert!(layout.open_button.left() >= layout.path_input.right());
+        assert!(layout.icons.left() >= layout.open_button.right());
+        assert!(layout.icons.right() <= rect.right() + 0.01);
+    }
+
+    #[test]
+    fn footer_path_input_stays_bounded_in_a_narrow_column() {
+        // В узкой колонке поле ввода не вылезает за кнопку «Открыть».
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(320.0, 34.0));
+        let layout = footer_layout(rect, 26.0, 6.0);
+        assert!(layout.path_input.right() <= layout.open_button.left() + 0.01);
+        assert!(layout.open_button.right() <= layout.icons.left() + 0.01);
     }
 
     #[test]
