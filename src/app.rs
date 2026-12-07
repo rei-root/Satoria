@@ -496,7 +496,14 @@ impl SatoriaApp {
     }
 
     /// Список альбомов с треками.
+    ///
+    /// Раскрытый альбом заменяет список альбомов: панель показывает треки
+    /// именно этого альбома, по номеру трека.
     fn draw_albums(&mut self, ui: &mut Ui) {
+        if let Some(name) = self.expanded_album.clone() {
+            self.draw_album_tracks(ui, &name);
+            return;
+        }
         let palette = self.palette;
         let query = self.search.trim().to_lowercase();
         let albums: Vec<(String, String, usize)> = self
@@ -519,27 +526,85 @@ impl SatoriaApp {
             return;
         }
         for (name, artist, count) in albums {
-            let expanded = self.expanded_album.as_deref() == Some(name.as_str());
-            self.album_row(ui, &name, &artist, count, expanded);
-            if !expanded {
-                continue;
-            }
-            let tracks: Vec<Track> = self
-                .library
-                .albums
-                .get(&name)
-                .map(|album| album.tracks.clone())
-                .unwrap_or_default();
-            for track in tracks {
-                self.track_row(ui, &track, false, false);
-            }
+            self.album_row(ui, &name, &artist, count);
         }
     }
 
-    /// Блок альбома: иконка, название, исполнитель, число треков.
-    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize, expanded: bool) {
+    /// Содержимое раскрытого альбома: треки по номеру и кнопка «назад».
+    fn draw_album_tracks(&mut self, ui: &mut Ui, name: &str) {
         let palette = self.palette;
-        let height = 42.0;
+        let tracks: Vec<Track> = self
+            .library
+            .albums
+            .get(name)
+            .map(|album| album.tracks.clone())
+            .unwrap_or_default();
+        let artist = self
+            .library
+            .albums
+            .get(name)
+            .map(|album| album.artist.clone())
+            .unwrap_or_default();
+
+        // Кнопка «назад» и заголовок альбома.
+        let (back_rect, back) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+        let mut clipped = ui.painter().clone();
+        clipped.set_clip_rect(back_rect);
+        let back_color = if back.hovered() {
+            palette.accent
+        } else {
+            palette.text_muted
+        };
+        clipped.text(
+            back_rect.left_top(),
+            egui::Align2::LEFT_TOP,
+            "← ко всем альбомам",
+            FontId { size: 11.5, family: FontFamily::Proportional },
+            back_color,
+        );
+        if back.clicked() {
+            self.expanded_album = None;
+            return;
+        }
+
+        let title_rect = Rect::from_min_size(
+            Pos2::new(back_rect.left(), back_rect.bottom() + 2.0),
+            Vec2::new(back_rect.width(), 30.0),
+        );
+        let subtitle = if artist.is_empty() {
+            format!("{} {}", tracks.len(), plural_tracks(tracks.len()))
+        } else {
+            format!("{artist} · {} {}", tracks.len(), plural_tracks(tracks.len()))
+        };
+        let title_text = format!("{name} · {subtitle}");
+        let mut clipped = ui.painter().clone();
+        clipped.set_clip_rect(title_rect);
+        clipped.text(
+            title_rect.left_top(),
+            egui::Align2::LEFT_TOP,
+            title_text,
+            FontId { size: 12.0, family: FontFamily::Proportional },
+            palette.text_muted,
+        );
+
+        let list_rect = Rect::from_min_size(
+            Pos2::new(title_rect.left(), title_rect.bottom() + 4.0),
+            Vec2::new(title_rect.width(), 320.0),
+        );        let mut column = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(list_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        for track in tracks {
+            self.track_row(&mut column, &track, false, false);
+        }
+    }
+
+    /// Блок альбома: обложка, название, исполнитель, число треков.
+    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize) {
+        let palette = self.palette;
+        let height = 52.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
         let painter = ui.painter();
@@ -552,49 +617,76 @@ impl SatoriaApp {
         if response.hovered() {
             painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
         }
-        let icon_rect =
-            Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0));
-        self.icons.draw(
-            painter,
-            icon_rect.center(),
-            20.0,
-            Icon::Albums,
-            if expanded {
-                palette.accent
-            } else {
-                palette.text_muted
-            },
+        // Обложка альбома — обложка его первого трека.
+        let cover_size = 36.0;
+        let cover_rect = Rect::from_center_size(
+            Pos2::new(rect.left() + 8.0 + cover_size * 0.5, rect.center().y),
+            Vec2::splat(cover_size),
         );
-        let text_x = icon_rect.max.x + 10.0;
-        painter.text(
+        let cover_track = self
+            .library
+            .albums
+            .get(name)
+            .and_then(|album| album.tracks.first())
+            .cloned();
+        match cover_track {
+            Some(track) => self.mini_cover(painter, cover_rect, &track),
+            None => self.icons.draw(
+                painter,
+                cover_rect.center(),
+                22.0,
+                Icon::Albums,
+                palette.text_muted,
+            ),
+        }
+        let text_x = cover_rect.max.x + 10.0;
+        let text_rect = Rect::from_min_size(
             Pos2::new(text_x, rect.top() + 7.0),
-            egui::Align2::LEFT_TOP,
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            text_rect,
             name,
-            FontId { size: 12.5, family: FontFamily::Proportional },
-            if expanded {
-                palette.accent
-            } else {
-                palette.text
-            },
+            FontId { size: 13.0, family: FontFamily::Proportional },
+            palette.text,
+            response.hovered(),
         );
         let subtitle = if artist.is_empty() {
             format!("{} {}", count, plural_tracks(count))
         } else {
             format!("{artist} · {} {}", count, plural_tracks(count))
         };
-        painter.text(
-            Pos2::new(text_x, rect.bottom() - 7.0),
-            egui::Align2::LEFT_BOTTOM,
-            subtitle,
+        let subtitle_rect = Rect::from_min_size(
+            Pos2::new(text_x, rect.bottom() - 21.0),
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 14.0),
+        );
+        self.draw_row_text(
+            painter,
+            subtitle_rect,
+            &subtitle,
             FontId { size: 10.5, family: FontFamily::Proportional },
             palette.text_muted,
+            response.hovered(),
+        );
+        // Стрелка: альбом раскрывается.
+        self.icons.draw(
+            painter,
+            Pos2::new(rect.right() - 12.0, rect.center().y),
+            16.0,
+            Icon::Next,
+            if response.hovered() {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
         );
         if response.clicked() {
-            self.expanded_album = if expanded { None } else { Some(name.to_string()) };
+            self.expanded_album = Some(name.to_string());
         }
     }
 
-    /// Строка трека: мини-обложка, название сверху, исполнитель ниже.
+    /// Строка трека: номер, мини-обложка, название, исполнитель.
     fn track_row(&mut self, ui: &mut Ui, track: &Track, current: bool, removable: bool) {
         let palette = self.palette;
         let height = 50.0;
@@ -615,19 +707,37 @@ impl SatoriaApp {
         if response.hovered() {
             painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
         }
+        // Номер трека — его видно сразу, и строка трека отличается от
+        // строки альбома.
+        let number = match track.track_number {
+            Some(number) => format!("{:02}", number),
+            None => "··".to_string(),
+        };
+        painter.text(
+            Pos2::new(rect.left() + 6.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            number,
+            FontId { size: 10.5, family: FontFamily::Monospace },
+            palette.text_muted,
+        );
         let cover_size = 34.0;
         let cover_rect = Rect::from_center_size(
             Pos2::new(
-                rect.left() + 8.0 + cover_size * 0.5,
+                rect.left() + 30.0 + cover_size * 0.5,
                 rect.center().y,
             ),
             Vec2::splat(cover_size),
         );
         self.mini_cover(painter, cover_rect, track);
         let text_x = cover_rect.max.x + 10.0;
-        painter.text(
+        let reserved = if removable { 22.0 } else { 8.0 };
+        let title_rect = Rect::from_min_size(
             Pos2::new(text_x, rect.top() + 9.0),
-            egui::Align2::LEFT_TOP,
+            Vec2::new((rect.right() - text_x - reserved).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            title_rect,
             &track.title,
             FontId { size: 12.5, family: FontFamily::Proportional },
             if current {
@@ -635,14 +745,20 @@ impl SatoriaApp {
             } else {
                 palette.text
             },
+            response.hovered(),
         );
         if !track.artist.is_empty() {
-            painter.text(
-                Pos2::new(text_x, rect.bottom() - 9.0),
-                egui::Align2::LEFT_BOTTOM,
+            let artist_rect = Rect::from_min_size(
+                Pos2::new(text_x, rect.bottom() - 23.0),
+                Vec2::new((rect.right() - text_x - reserved).max(20.0), 14.0),
+            );
+            self.draw_row_text(
+                painter,
+                artist_rect,
                 &track.artist,
                 FontId { size: 11.0, family: FontFamily::Proportional },
                 palette.text_muted,
+                response.hovered(),
             );
         }
         if removable {
@@ -673,6 +789,48 @@ impl SatoriaApp {
         }
         if response.clicked() {
             self.play_track_by_key(&track.key());
+        }
+    }
+
+    /// Нарисовать текст в своей зоне.
+    ///
+    /// Текст никогда не выходит за границы зоны: если не влезает — обрезается,
+    /// а при наведении прокручивается «лентой».
+    fn draw_row_text(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        text: &str,
+        font: FontId,
+        color: Color32,
+        hovered: bool,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let galley = painter.layout(text.to_string(), font, color, f32::INFINITY);
+        let width = galley.size().x;
+        if width <= rect.width() {
+            painter.galley(rect.left_top(), galley, color);
+            return;
+        }
+        let mut clipped = painter.clone();
+        clipped.set_clip_rect(rect);
+        if !hovered {
+            // Без наведения текст просто обрезан.
+            clipped.galley(rect.left_top(), galley, color);
+            return;
+        }
+        // «Лента»: текст уходит влево, справа выходит его начало.
+        let span = width + 28.0;
+        let offset = (self.elapsed() * 26.0) % span;
+        clipped.galley(rect.left_top() - Vec2::new(offset, 0.0), galley.clone(), color);
+        if offset > 0.0 {
+            clipped.galley(
+                rect.left_top() - Vec2::new(offset - span, 0.0),
+                galley,
+                color,
+            );
         }
     }
 
@@ -709,7 +867,7 @@ impl SatoriaApp {
                 painter.image(
                     texture.id(),
                     rect,
-                    render::cover_uv(render::texture_size(texture.size()), rect.size()),
+                    render::cover_uv(render::texture_size(texture.resolution()), rect.size()),
                     Color32::WHITE,
                 );
             }
@@ -997,7 +1155,7 @@ impl SatoriaApp {
             clipped.image(
                 texture.id(),
                 inner,
-                render::cover_uv(render::texture_size(texture.size()), inner.size()),
+                render::cover_uv(render::texture_size(texture.resolution()), inner.size()),
                 Color32::WHITE,
             );
         } else {
