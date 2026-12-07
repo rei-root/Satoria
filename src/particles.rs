@@ -174,7 +174,7 @@ impl Particles {
             vel: Vec2::new(angle.cos() * speed, angle.sin() * speed - drift),
             life,
             max_life: life,
-            size: self.rng.range(0.9, 2.3),
+            size: self.rng.range(1.0, 2.6),
             accent_mix: self.rng.next_f32(),
             cross: self.rng.next_f32() > 0.82,
             presence: 0.0,
@@ -229,12 +229,12 @@ impl Particles {
                 continue;
             }
             let color = secondary.lerp_to_gamma(accent, particle.accent_mix);
-            let glow = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 0.28 * 255.0) as u8);
+            let glow = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 0.4 * 255.0) as u8);
             let core = Color32::from_rgba_unmultiplied(
                 color.r(),
                 color.g(),
                 color.b(),
-                (alpha * 0.85 * 255.0) as u8,
+                (alpha * 255.0) as u8,
             );
             if particle.cross {
                 let stroke = Stroke::new(1.0, glow);

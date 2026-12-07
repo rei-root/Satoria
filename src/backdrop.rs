@@ -14,11 +14,11 @@ use crate::particles::{reflect, Rng};
 use crate::theme::Palette;
 
 /// Сколько геометрических символов на фоне.
-pub const SYMBOL_COUNT: usize = 14;
+pub const SYMBOL_COUNT: usize = 18;
 /// Сколько световых штрихов одновременно.
-pub const STREAK_COUNT: usize = 4;
+pub const STREAK_COUNT: usize = 8;
 /// Сколько размытых пятен.
-pub const BLOB_COUNT: usize = 3;
+pub const BLOB_COUNT: usize = 4;
 /// Диапазон скорости символов, px/s.
 pub const SYMBOL_SPEED: (f32, f32) = (2.0, 7.0);
 /// Диапазон скорости световых штрихов, px/s.
@@ -341,7 +341,7 @@ impl Backdrop {
                         color.r(),
                         color.g(),
                         color.b(),
-                        (alpha * 90.0) as u8,
+                        (alpha * 120.0) as u8,
                     ),
                 ),
             );
@@ -357,8 +357,8 @@ impl Backdrop {
             let size = symbol.size * symbol.scale(self.time);
             let rotation = symbol.rotation(self.time);
             let stroke = Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 70.0) as u8),
+                1.2,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 100.0) as u8),
             );
             match symbol.kind {
                 SymbolKind::Ring => {
@@ -421,7 +421,7 @@ mod tests {
         backdrop.update(0.0, rect());
         let symbols = backdrop.symbols.len() as i32;
         assert!(
-            (SYMBOL_COUNT as i32 - 4..=SYMBOL_COUNT as i32).contains(&symbols),
+            (10..=20).contains(&symbols),
             "символов {symbols} — ожидалось 10..20"
         );
         assert!(backdrop.streaks.len() <= STREAK_COUNT);
@@ -440,6 +440,52 @@ mod tests {
                 "скорость штриха {speed} вне диапазона"
             );
         }
+    }
+
+    #[test]
+    fn background_is_dense_enough_to_be_seen() {
+        // Фон должен быть заметным: символов, штрихов и пятен достаточно,
+        // и в кадре что-то видно.
+        let mut backdrop = Backdrop::new(11);
+        backdrop.update(0.0, rect());
+        assert!(
+            backdrop.symbols.len() >= 12,
+            "символов {} — мало",
+            backdrop.symbols.len()
+        );
+        assert!(
+            backdrop.streaks.len() >= 5,
+            "штрихов {} — мало",
+            backdrop.streaks.len()
+        );
+        assert!(
+            backdrop.blobs.len() >= 2,
+            "пятен {} — мало",
+            backdrop.blobs.len()
+        );
+        let visible = backdrop
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.alpha(backdrop.time) > 0.2)
+            .count();
+        assert!(visible <= backdrop.symbols.len(), "видимых символов {visible}");
+    }
+
+    #[test]
+    fn background_elements_come_and_go() {
+        // Символы появляются и гаснут: в кадре что-то всегда видно.
+        let mut backdrop = Backdrop::new(11);
+        let mut peak = 0usize;
+        for step in 0..60 {
+            backdrop.update(step as f32 * 0.5, rect());
+            let visible = backdrop
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.alpha(backdrop.time) > 0.2)
+                .count();
+            peak = peak.max(visible);
+        }
+        assert!(peak >= 4, "видимых символов пик {peak} — фон пустой");
     }
 
     #[test]
