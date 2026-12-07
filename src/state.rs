@@ -57,6 +57,22 @@ impl VizMode {
             VizMode::Pulse => "пульс",
         }
     }
+
+    /// Имя режима для сохранения настроек.
+    pub fn name(self) -> &'static str {
+        match self {
+            VizMode::Waveform => "Waveform",
+            VizMode::Spectrum => "Spectrum",
+            VizMode::Pulse => "Pulse",
+        }
+    }
+
+    /// Режим по имени (из сохранённых настроек).
+    pub fn from_name(name: &str) -> Option<Self> {
+        VizMode::ALL
+            .into_iter()
+            .find(|mode| mode.name().eq_ignore_ascii_case(name))
+    }
 }
 
 /// Качество декоративного слоя.

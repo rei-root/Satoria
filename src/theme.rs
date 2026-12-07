@@ -57,6 +57,23 @@ impl ThemeKind {
         }
     }
 
+    /// Имя темы для сохранения настроек.
+    pub fn name(self) -> &'static str {
+        match self {
+            ThemeKind::Neon => "Neon",
+            ThemeKind::Blue => "Blue",
+            ThemeKind::Teal => "Teal",
+            ThemeKind::Crimson => "Crimson",
+        }
+    }
+
+    /// Тема по имени (из сохранённых настроек).
+    pub fn from_name(name: &str) -> Option<Self> {
+        ThemeKind::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name))
+    }
+
     /// Главный акцент темы.
     pub fn accent(self) -> Color32 {
         match self {

@@ -24,6 +24,7 @@ use crate::particles::Particles;
 use crate::playlist::Playlists;
 use crate::queue::{Queue, RepeatMode};
 use crate::render;
+use crate::settings::Settings;
 use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
@@ -94,6 +95,14 @@ pub struct SatoriaApp {
     ctx: egui::Context,
     /// Результат фонового сканирования папки.
     scan_result: Option<std::sync::mpsc::Receiver<(Result<(), String>, Library)>>,
+    /// Сохранённые настройки и состояние.
+    settings: Settings,
+    /// Настройки изменились — пора сохранить.
+    settings_dirty: bool,
+    /// Полноэкранный режим.
+    fullscreen: bool,
+    /// Когда последний раз сохранялись настройки.
+    last_save: Instant,
 }
 
 impl SatoriaApp {
@@ -101,13 +110,16 @@ impl SatoriaApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(dark_visuals());
-        let reduce_motion = motion::system_reduce_motion();
+        let settings = Settings::load();
+        let theme = ThemeKind::from_name(&settings.theme).unwrap_or(ThemeKind::Neon);
+        let viz_mode = VizMode::from_name(&settings.viz_mode).unwrap_or(VizMode::Waveform);
+        let reduce_motion = settings.reduce_motion || motion::system_reduce_motion();
         Self {
-            palette: Palette::for_theme(ThemeKind::Neon),
-            theme: ThemeKind::Neon,
+            palette: Palette::for_theme(theme),
+            theme,
             theme_from_cover: false,
-            viz_mode: VizMode::Waveform,
-            particles: Particles::new(0x5A70_12_34),
+            viz_mode,
+            particles: Particles::new(0x5A70_1234),
             engine: AudioEngine::new(),
             now_playing: NowPlaying::default(),
             cover_texture: None,
@@ -131,6 +143,10 @@ impl SatoriaApp {
             expanded_album: None,
             ctx: cc.egui_ctx.clone(),
             scan_result: None,
+            settings,
+            settings_dirty: false,
+            fullscreen: false,
+            last_save: Instant::now(),
         }
     }
 
@@ -1131,12 +1147,36 @@ impl SatoriaApp {
             self.open_folder_dialog();
         }
         let settings_rect = Rect::from_min_size(
-            Pos2::new(
-                folder_rect.left() - 86.0,
-                rect.center().y - 12.0,
-            ),
+            Pos2::new(folder_rect.left() - 86.0, rect.center().y - 12.0),
             Vec2::new(82.0, 24.0),
         );
+        let fullscreen_rect = Rect::from_min_size(
+            Pos2::new(settings_rect.left() - 122.0, rect.center().y - 12.0),
+            Vec2::new(118.0, 24.0),
+        );
+        let fullscreen_id = ui.scope_id().with("fullscreen");
+        let fullscreen_response = ui.interact(fullscreen_rect, fullscreen_id, Sense::click());
+        let painter = ui.painter();
+        if fullscreen_response.hovered() {
+            painter.rect_filled(fullscreen_rect, CornerRadius::same(6), palette.surface_alt);
+        }
+        painter.rect_stroke(
+            fullscreen_rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            fullscreen_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Полный экран",
+            FontId::proportional(12.0),
+            palette.text_muted,
+        );
+        if fullscreen_response.clicked() {
+            let ctx = ui.ctx().clone();
+            self.toggle_fullscreen(&ctx);
+        }
         let settings_id = ui.scope_id().with("settings");
         let settings_response = ui.interact(settings_rect, settings_id, Sense::click());
         let painter = ui.painter();
@@ -1288,6 +1328,81 @@ impl SatoriaApp {
             Err(reason) => self.status = Some(reason),
         }
     }
+
+    /// Локальные горячие клавиши окна.
+    fn handle_hotkeys(&mut self, ctx: &egui::Context) {
+        let focused = ctx.memory(|memory| memory.focused().is_some());
+        if focused {
+            return;
+        }
+        let (play, forward, backward, louder, quieter, fullscreen) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::Space),
+                input.key_pressed(egui::Key::ArrowRight),
+                input.key_pressed(egui::Key::ArrowLeft),
+                input.key_pressed(egui::Key::ArrowUp),
+                input.key_pressed(egui::Key::ArrowDown),
+                input.key_pressed(egui::Key::F) || input.key_pressed(egui::Key::F11),
+            )
+        });
+        if play {
+            self.engine.toggle();
+            self.settings_dirty = true;
+        }
+        let seek_step = if forward {
+            5.0
+        } else if backward {
+            -5.0
+        } else {
+            0.0
+        };
+        if seek_step != 0.0 {
+            let target = self.engine.position() + Duration::from_secs_f64(seek_step);
+            self.engine.seek(target);
+        }
+        let volume_step = if louder {
+            0.05
+        } else if quieter {
+            -0.05
+        } else {
+            0.0
+        };
+        if volume_step != 0.0 {
+            self.engine.set_volume(self.engine.volume() + volume_step);
+            self.settings_dirty = true;
+        }
+        if fullscreen {
+            self.toggle_fullscreen(ctx);
+        }
+    }
+
+    /// Переключить полноэкранный режим.
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+    }
+
+    /// Сохранить настройки и состояние.
+    fn save_settings(&mut self, force: bool) {
+        if !self.settings_dirty && !force {
+            return;
+        }
+        if !force && self.last_save.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        self.settings.last_track = self.now_playing.path.to_string_lossy().to_string();
+        self.settings.last_position = self.engine.position().as_secs_f64();
+        self.settings.volume = self.engine.volume();
+        self.settings.speed = self.engine.speed();
+        self.settings.theme = self.theme.name().to_string();
+        self.settings.viz_mode = self.viz_mode.name().to_string();
+        self.settings.reduce_motion = self.reduce_motion;
+        self.settings.window_width = self.settings.window_width.max(1.0);
+        self.settings.window_height = self.settings.window_height.max(1.0);
+        let _ = self.settings.save();
+        self.settings_dirty = false;
+        self.last_save = Instant::now();
+    }
 }
 
 impl eframe::App for SatoriaApp {
@@ -1297,6 +1412,7 @@ impl eframe::App for SatoriaApp {
         self.last_frame = now;
         self.elapsed += dt;
         self.update_quality(dt);
+        self.handle_hotkeys(ui.ctx());
 
         // Декоративный слой: плотность зависит от площади окна и качества.
         if !self.reduce_motion {
@@ -1323,6 +1439,13 @@ impl eframe::App for SatoriaApp {
             let interval = Duration::from_secs_f32(1.0 / self.quality.target_fps());
             ui.ctx().request_repaint_after(interval);
         }
+        self.save_settings(false);
+    }
+}
+
+impl Drop for SatoriaApp {
+    fn drop(&mut self) {
+        self.save_settings(true);
     }
 }
 

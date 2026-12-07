@@ -1,0 +1,196 @@
+//! Настройки и состояние плеера: сохранение в XDG-каталогах.
+//!
+//! Требование задачи 004 (R5): последний трек и позиция, громкость, тема,
+//! режим визуализации и размер окна переживают перезапуск.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+/// Сохраняемые настройки и состояние.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Имя последнего трека.
+    pub last_track: String,
+    /// Позиция последнего трека, секунды.
+    pub last_position: f64,
+    /// Громкость 0..1.
+    pub volume: f32,
+    /// Скорость воспроизведения.
+    pub speed: f32,
+    /// Название темы.
+    pub theme: String,
+    /// Режим визуализации.
+    pub viz_mode: String,
+    /// Уменьшить анимацию.
+    pub reduce_motion: bool,
+    /// Ширина окна.
+    pub window_width: f32,
+    /// Высота окна.
+    pub window_height: f32,
+    /// Положение окна по X.
+    pub window_x: Option<f32>,
+    /// Положение окна по Y.
+    pub window_y: Option<f32>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            last_track: String::new(),
+            last_position: 0.0,
+            volume: 0.8,
+            speed: 1.0,
+            theme: "Neon".to_string(),
+            viz_mode: "Waveform".to_string(),
+            reduce_motion: false,
+            window_width: 1280.0,
+            window_height: 760.0,
+            window_x: None,
+            window_y: None,
+        }
+    }
+}
+
+impl Settings {
+    /// Путь файла настроек.
+    pub fn config_path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let home = std::env::var_os("HOME").map(PathBuf::from)?;
+                Some(home.join(".config"))
+            })?;
+        Some(base.join("satoria").join("settings.json"))
+    }
+
+    /// Загрузить настройки; отсутствие или порча файла — значения по умолчанию.
+    pub fn load() -> Self {
+        let Some(path) = Self::config_path() else {
+            return Self::default();
+        };
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_json(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Сохранить настройки.
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_path().ok_or_else(|| "нет каталога конфигурации".to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("каталог конфигурации не создан: {error}"))?;
+        }
+        std::fs::write(&path, self.to_json())
+            .map_err(|error| format!("настройки не сохранены: {error}"))
+    }
+
+    /// Представить в JSON.
+    pub fn to_json(&self) -> String {
+        json!({
+            "last_track": self.last_track,
+            "last_position": self.last_position,
+            "volume": self.volume,
+            "speed": self.speed,
+            "theme": self.theme,
+            "viz_mode": self.viz_mode,
+            "reduce_motion": self.reduce_motion,
+            "window": {
+                "width": self.window_width,
+                "height": self.window_height,
+                "x": self.window_x,
+                "y": self.window_y,
+            },
+        })
+        .to_string()
+    }
+
+    /// Разобрать из JSON; неизвестные и битые поля не ломают разбор.
+    pub fn from_json(text: &str) -> Self {
+        let mut settings = Self::default();
+        let Ok(raw) = serde_json::from_str::<Value>(text) else {
+            return settings;
+        };
+        if let Some(value) = raw.get("last_track").and_then(Value::as_str) {
+            settings.last_track = value.to_string();
+        }
+        if let Some(value) = raw.get("last_position").and_then(Value::as_f64) {
+            settings.last_position = value;
+        }
+        if let Some(value) = raw.get("volume").and_then(Value::as_f64) {
+            settings.volume = value as f32;
+        }
+        if let Some(value) = raw.get("speed").and_then(Value::as_f64) {
+            settings.speed = value as f32;
+        }
+        if let Some(value) = raw.get("theme").and_then(Value::as_str) {
+            settings.theme = value.to_string();
+        }
+        if let Some(value) = raw.get("viz_mode").and_then(Value::as_str) {
+            settings.viz_mode = value.to_string();
+        }
+        if let Some(value) = raw.get("reduce_motion").and_then(Value::as_bool) {
+            settings.reduce_motion = value;
+        }
+        if let Some(window) = raw.get("window") {
+            if let Some(value) = window.get("width").and_then(Value::as_f64) {
+                settings.window_width = value as f32;
+            }
+            if let Some(value) = window.get("height").and_then(Value::as_f64) {
+                settings.window_height = value as f32;
+            }
+            settings.window_x = window.get("x").and_then(Value::as_f64).map(|v| v as f32);
+            settings.window_y = window.get("y").and_then(Value::as_f64).map(|v| v as f32);
+        }
+        settings
+    }
+
+    /// Позиция последнего трека как длительность.
+    pub fn position(&self) -> Duration {
+        Duration::from_secs_f64(self.last_position.max(0.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let settings = Settings::default();
+        assert_eq!(settings.volume, 0.8);
+        assert_eq!(settings.speed, 1.0);
+        assert!(settings.last_track.is_empty());
+    }
+
+    #[test]
+    fn json_round_trip_keeps_settings() {
+        let mut settings = Settings::default();
+        settings.last_track = "/music/song.flac".to_string();
+        settings.last_position = 42.5;
+        settings.volume = 0.35;
+        settings.theme = "Blue".to_string();
+        settings.viz_mode = "Spectrum".to_string();
+        settings.reduce_motion = true;
+        settings.window_width = 1000.0;
+        settings.window_height = 700.0;
+        let restored = Settings::from_json(&settings.to_json());
+        assert_eq!(restored, settings);
+        assert_eq!(restored.position(), Duration::from_secs_f64(42.5));
+    }
+
+    #[test]
+    fn broken_json_gives_defaults() {
+        let restored = Settings::from_json("{не json");
+        assert_eq!(restored, Settings::default());
+    }
+
+    #[test]
+    fn partial_json_keeps_defaults_for_the_rest() {
+        let restored = Settings::from_json("{\"theme\": \"Teal\"}");
+        assert_eq!(restored.theme, "Teal");
+        assert_eq!(restored.volume, 0.8);
+    }
+}

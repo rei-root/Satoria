@@ -14,6 +14,7 @@ mod particles;
 mod playlist;
 mod queue;
 mod render;
+mod settings;
 mod source;
 mod state;
 mod theme;
