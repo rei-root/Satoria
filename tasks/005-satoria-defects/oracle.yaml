@@ -2,8 +2,8 @@ task_id: 005-satoria-defects
 oracle:
   path: bin/check-satoria-defects.sh
   command: bash bin/check-satoria-defects.sh
-  sha256: bc56ca6b86fa0ec2cbf8c626420c47ed6f7969fd7378b619fa082ef8b58c77ce
-  recorded_at: '2026-12-07T14:32:30+00:00'
+  sha256: 17b87a534cff2636a19f775797215d868bb43a88de231996d98dccf3649486cf
+  recorded_at: '2026-12-07T15:04:04+00:00'
 red_output: 'bash: bin/check-satoria-defects.sh: No such file or directory
 
   (на чистой основной ветке задачи скрипта-оракула ещё нет: ни сборки, ни тестов,
