@@ -1,0 +1,140 @@
+# Исследование для интервью задачи 005-satoria-defects.
+# Что платформа (egui/cpal/symphonia/image) умеет сегодня и что из этого
+# понадобится для правок владельца от 2026-12-07.
+- id: SRC-005-01
+  phase: интервью
+  kind: capabilities
+  title: egui 0.38.0 — перерисовка, текст и обрезка
+  findings: 'egui 0.38 умеет всё, что нужно для плавной анимации и аккуратного текста.
+    Фаза анимации считается приложением: egui отдаёт монотонное время в кадре, а
+    позиция элемента выводится из него — тогда пропущенный кадр не даёт скачка.
+    Текст меряется через Painter::layout (возвращает Galley с шириной строки), а
+    обрезка задаётся Painter::set_clip_rect — длинное название можно зажать по
+    своей зоне и пустить «лентой». Перерисовка по таймеру — Context::request_repaint_after;
+    для окна, которое системой свёрнуто, есть ViewportCommand::RequestPaintWhileHidden —
+    в egui 0.38 это единичный вариант без логического аргумента, он спрашивает один
+    кадр ui и paint скрытого окна.'
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200; API сверен по локальным исходникам egui-0.38.0
+    (viewport.rs:1239 — RequestPaintWhileHidden без аргумента, painter.rs:488 — layout)'
+  topics:
+  - egui::Context::request_repaint_after — частота перерисовки
+  - egui::ViewportCommand::RequestPaintWhileHidden — кадр скрытого окна
+  - egui::Painter::layout и galley — измерение и отрисовка текста
+  - egui::Painter::set_clip_rect — обрезка по своей зоне
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-egui-immediate
+    name: Immediate-mode интерфейс (egui + eframe)
+    decision: нужно
+    rationale: 'Владелец, список дефектов от 2026-12-07: правки визуала (альбомы,
+      уведомления, таймлайн, обложки) делаются в существующем окне без смены
+      инструмента.'
+  - id: C-egui-painter
+    name: Произвольная отрисовка через egui::Painter
+    decision: нужно
+    rationale: 'Владелец: «лента» в длинных названиях, ползунок таймлайна, отдельная
+      зона уведомления и мини-обложка рисуются вручную, стандартных виджетов для них нет.'
+  - id: C-egui-repaint
+    name: Управление перерисовкой (request_repaint / request_repaint_after)
+    decision: нужно
+    rationale: 'Владелец: анимация должна быть плавной и вне зависимости от фокуса окна —
+      значит запрос кадра не должен зависеть от того, в фокусе ли окно.'
+  - id: C-egui-images
+    name: Загрузка и масшталирование изображений (egui::Context::load_texture)
+    decision: нужно
+    rationale: 'Владелец: обложка трека показывается уменьшенной версией в строке трека
+      и полной — в плеере.'
+- id: SRC-005-02
+  phase: интервью
+  kind: capabilities
+  title: symphonia 0.6.1 — метаданные и встроенная обложка
+  findings: 'symphonia 0.6 читает mp3, flac, ogg, m4a и wav, отдаёт теги (название,
+    исполнитель, альбом, номер трека) и умеет перематывать. Встроенную картинку она
+    отдаёт через MetadataRevision.media.visuals — но список заполняется только для FLAC
+    (в исходниках symphonia-bundle-flac-0.6.1 картинки читаются как Visuals). Для MP4
+    (isomp4) и ID3v2 (mp3) в исходниках пакета вхождений visuals нет: там список
+    пустой, поэтому обложка «не находится» никогда. Значит для mp3 и m4a контейнер
+    нужно разбирать самому: атом covr в moov/udta/meta/ilst и фрейм APIC в теге ID3v2.'
+  url: https://docs.rs/symphonia/0.6.1/symphonia/
+  version: 0.6.1
+  currency_evidence: 'crates.io API: symphonia max_stable_version 0.6.1, обновлён 2026-08-13;
+    docs.rs/symphonia/0.6.1 отдаёт 200; локально сверено: в исходниках
+    symphonia-format-isomp4-0.6.1/src и symphonia-bundle-mp3-0.6.1/src вхождений
+    "visuals" нет, в symphonia-bundle-flac-0.6.1/src/demuxer.rs:139 — есть'
+  topics:
+  - Форматы mp3, flac, ogg, m4a, wav
+  - 'MetadataRevision: media.tags и media.visuals'
+  - 'Контейнер MP4: moov → udta → meta → ilst → covr'
+  - 'Тег ID3v2: фрейм APIC'
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-symphonia-metadata
+    name: Чтение метаданных тегов и встроенной обложки
+    decision: нужно
+    rationale: 'Владелец: обложка трека берётся из встроенных метаданных, иначе из файла
+      рядом с альбомом, иначе заглушка.'
+- id: SRC-005-03
+  phase: интервью
+  kind: capabilities
+  title: cpal 0.18.2 — вывод звука и частота устройства
+  findings: 'cpal 0.18 выводит звук через системное устройство; в колбэке отдаются
+    те же сэмплы, что уходят в устройство, поэтому в колбэке можно и слушать, и
+    смотреть. Частота сэмплов в файле и в устройстве разная: устройство на этой машине
+    играет 48000 Гц (PulseAudio поверх PipeWire), а файл mp3/m4a — 44100 Гц. Без
+    приведения сэмплов к частоте устройства кольцевой буфер пустеет мгновенно: звук
+    «хрустнет» и пропадёт. Нужен ресемплинг «частота файла → частота устройства»
+    с учётом скорости воспроизведения; при нехватке данных колбэк пишет тишину, а не мусор.
+    Скорость воспроизведения меняет шаг ресемплинга, а не частоту файла.'
+  url: https://docs.rs/cpal/0.18.2/cpal/
+  version: 0.18.2
+  currency_evidence: 'crates.io API: cpal max_stable_version 0.18.2, обновлён 2026-08-16;
+    docs.rs/cpal/0.18.2 отдаёт 200; локально: pactl info — "Default Sample Specification:
+    float32le 2ch 48000Hz", в Cargo.lock cpal 0.18.x'
+  topics:
+  - build_output_stream — вывод с колбэком по сэмплам
+  - default_output_config — частота и число каналов устройства
+  - 'Ресемплинг: частота файла → частота устройства, шаг с учётом скорости'
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-cpal-output
+    name: Вывод звука через системное устройство (cpal)
+    decision: нужно
+    rationale: 'Владелец: «музыка не играет» — звук должен идти непрерывно через
+      системное устройство вывода.'
+  - id: C-resampler
+    name: Ресемплинг под частоту выходного устройства
+    decision: нужно
+    rationale: 'Владелец: сэмплы файла и устройства считаются в разных частотах —
+      без ресемплинга звук пропадает. Реализуется своими силами (линейная интерполяция),
+      без новой зависимости: приложение должно остаться лёгким.'
+- id: SRC-005-04
+  phase: интервью
+  kind: capabilities
+  title: image 0.25 — декодирование обложек
+  findings: 'crate image декодирует картинку из памяти, но в Cargo.toml он собран только
+    с feature "png". Встроенная обложка в m4a — JPEG (в атоме covr файла fairytale.m4a
+    сигнатура ffd8ffe0), поэтому JPEG такой обложки не декодируется: файл не распознан.
+    Для JPEG нужен feature "jpeg" — это чистый Rust-декодер, без системных библиотек.'
+  url: https://docs.rs/image/0.25.10/image/
+  version: '0.25.10'
+  currency_evidence: 'crates.io API: image max_stable_version 0.25.10; docs.rs/image/0.25.10
+    отдаёт 200; локально: Cargo.toml:42 — image = { version = "0.25", default-features =
+    false, features = ["png"] }; атом covr в fairytale.m4a содержит JPEG (ffd8ffe0)'
+  topics:
+  - image::load_from_memory — декодирование из памяти
+  - 'features: "png", "jpeg" — поддерживаемые форматы'
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-image-decode
+    name: Декодирование изображений обложки (image, png + jpeg)
+    decision: нужно
+    rationale: 'Владелец: обложка трека показывается уменьшенной версией; встроенные
+      обложки в mp3 и m4a — это JPEG, значит его нужно уметь декодировать.'
+

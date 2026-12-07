@@ -1,0 +1,130 @@
+# Изучение документации — задача 005-satoria-defects, фаза «код».
+# Что именно читалось при написании кода и какие выводы из этого взяты.
+- id: SRC-005-05
+  phase: код
+  kind: api
+  title: egui 0.38.0 — текст, текстуры и перерисовка
+  findings: 'В egui 0.38 текст меряется через Painter::layout (возвращает Galley с шириной
+    строки) и рисуется через Painter::galley — это даёт обрезку по своей зоне и
+    «ленту» без ручного расчёта ширины. Clip задаётся Painter::set_clip_rect.
+    Размер текстуры берётся через TextureHandle::resolution (метод size помечен
+    как устаревший). ViewportCommand::RequestPaintWhileHidden — единичный
+    вариант без логического аргумента: он просит один кадр ui и paint скрытого
+    окна, а не постоянную перерисовку. Взято: layout/galley, set_clip_rect,
+    resolution. Не взято: RequestPaintWhileHidden — окно в простое должно
+    молчать (R15: перерисовок нет), а плавность обеспечивается фазой от
+    монотонного времени.'
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200; локально сверено по исходникам egui-0.38.0:
+    painter.rs:488 (layout), viewport.rs:1239 (RequestPaintWhileHidden без
+    аргумента), epaint-0.38.0/src/texture_handle.rs:90 (resolution)'
+  topics:
+  - egui::Painter::layout и galley — измерение и отрисовка текста
+  - egui::Painter::set_clip_rect — обрезка по своей зоне
+  - egui::TextureHandle::resolution — размер текстуры
+  - egui::ViewportCommand::RequestPaintWhileHidden — кадр скрытого окна
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+- id: SRC-005-06
+  phase: код
+  kind: api
+  title: cpal 0.18.2 — вывод звука и размер буфера
+  findings: 'В cpal 0.18 у StreamConfig поля, а не методы: sample_rate и channels
+    читаются напрямую. При размере буфера по умолчанию PulseAudio в первый
+    вызов отдаёт сразу до двух секунд звука (MAX_MEMBLOCKQ_LENGTH): ресемплеру
+    нечем заполнить такой блок, и начало трека уходило в тишину. С заданным
+    размером (BufferSize::Fixed) сервер всегда просит ровно столько кадров,
+    сколько заказано. Взято: фиксированный буфер в 2048 кадров (около 43 мс
+    при 48 кГц) и предварительное наполнение кольцевого буфера перед стартом
+    потока. Избегано: расчёт позиции по «декодировано минус в буфере» — при
+    ускоренном декодере он уезжал вперёд; позиция считается по сэмплам,
+    ушедшим в устройство.'
+  url: https://docs.rs/cpal/0.18.2/cpal/
+  version: 0.18.2
+  currency_evidence: 'crates.io API: cpal max_stable_version 0.18.2, обновлён 2026-08-16;
+    docs.rs/cpal/0.18.2 отдаёт 200; локально сверено по исходникам
+    cpal-0.18.2/src/host/pulseaudio/mod.rs:612 (make_playback_buffer_attr) и
+    mod.rs:435 (BufferSize::Fixed)'
+  topics:
+  - default_output_config — частота и каналы устройства
+  - BufferSize::Fixed — фиксированный размер буфера вывода
+  - build_output_stream — вывод с колбэком по сэмплам
+  deprecated_apis: []
+  applies_to:
+  - package: cpal
+    version: 0.18.2
+- id: SRC-005-07
+  phase: код
+  kind: api
+  title: symphonia 0.6.1 — встроенная обложка в контейнерах
+  findings: 'symphonia 0.6 отдаёт встроенную картинку через MetadataRevision.media.visuals,
+    но список заполняется только для FLAC: в исходниках symphonia-format-isomp4-0.6.1
+    и symphonia-bundle-mp3-0.6.1 вхождений visuals нет, поэтому для mp3 и m4a
+    обложка «не находилась» никогда. Контейнеры разобраны своими силами по
+    спецификациям: MP4 — атом covr в moov→udta→meta→ilst (внутри атом data
+    с типом картинки и её байтами), ID3v2 — фрейм APIC (в 2.2 — PIC):
+    кодировка, MIME, тип картинки, описание и данные. Взято: собственный разбор
+    обоих контейнеров. Избегано: поиск по «media.visuals» как единственному
+    источнику — для mp3 и m4a он пуст.'
+  url: https://docs.rs/symphonia/0.6.1/symphonia/
+  version: 0.6.1
+  currency_evidence: 'crates.io API: symphonia max_stable_version 0.6.1, обновлён 2026-08-13;
+    docs.rs/symphonia/0.6.1 отдаёт 200; локально сверено: grep по исходникам
+    symphonia-format-isomp4-0.6.1/src и symphonia-bundle-mp3-0.6.1/src не находит
+    visuals, в symphonia-bundle-flac-0.6.1/src/demuxer.rs:139 — находит'
+  topics:
+  - 'MetadataRevision: media.tags и media.visuals'
+  - 'Контейнер MP4: moov → udta → meta → ilst → covr'
+  - 'Тег ID3v2.2/2.3/2.4: фрейм APIC и PIC'
+  deprecated_apis: []
+  applies_to:
+  - package: symphonia
+    version: 0.6.1
+- id: SRC-005-08
+  phase: код
+  kind: api
+  title: image 0.25 — поддержка JPEG
+  findings: 'crate image собирался только с feature "png", а встроенная обложка в mp3
+    и m4a — это JPEG (сигнатура ffd8ffe0 в атоме covr): такой файл просто не
+    распознавался. С feature "jpeg" подтягивается zune-jpeg — чистый
+    Rust-декодер, без системных библиотек, размер бинаря растёт незначительно.
+    Взято: features = ["png", "jpeg"].'
+  url: https://docs.rs/image/0.25.10/image/
+  version: '0.25.10'
+  currency_evidence: 'crates.io API: image max_stable_version 0.25.10; docs.rs/image/0.25.10
+    отдаёт 200; локально: Cargo.toml — image = { version = "0.25",
+    default-features = false, features = ["png", "jpeg"] }, в features
+    image-0.25.10/Cargo.toml feature jpeg = ["dep:zune-core", "dep:zune-jpeg"]'
+  topics:
+  - image::load_from_memory — декодирование из памяти
+  - 'features: "png", "jpeg" — поддерживаемые форматы'
+  deprecated_apis: []
+  applies_to:
+  - package: image
+    version: 0.25.10
+- id: SRC-005-09
+  phase: код
+  kind: api
+  title: ImageMagick — растеризация SVG с повёрнутыми эллипсами
+  findings: 'Внутренний SVG-рендерер ImageMagick (MSVG) не понимает
+    transform="rotate(a cx cy)" на элементе: эллипс просто не рисуется — так
+    терялась голова ноты в заглушках обложки. Проверено на минимальном SVG:
+    без поворота эллипс рисуется, с rotate(-20 cx cy) — нет. Обход: повёрнутый
+    эллипс приводится к равному ему контуру из двух дуг с тем же поворотом, и
+    transform не нужен вовсе (bin/normalize-svg.py). Исходные SVG автора при
+    этом не меняются — правится только то, что уходит в растеризатор.'
+  url: https://imagemagick.org/script/command-line-processing.php
+  version: 'ImageMagick 7 (MSVG — внутренний рендерер)'
+  currency_evidence: 'Проверено локально на этой машине: magick -version —
+    ImageMagick 7; `magick -list format | grep -i svg` показывает MSVG как
+    внутренний рендерер; сравнение растра минимального SVG с поворотом и без
+    него даёт разный результат'
+  topics:
+  - 'magick -background none svg -resize NxN out.png — растеризация'
+  - 'MSVG: поддерживаемые атрибуты transform'
+  deprecated_apis: []
+  applies_to: []

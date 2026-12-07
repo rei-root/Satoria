@@ -1,0 +1,30 @@
+task_id: 005-satoria-defects
+oracle:
+  path: bin/check-satoria-defects.sh
+  command: bash bin/check-satoria-defects.sh
+  sha256: bc56ca6b86fa0ec2cbf8c626420c47ed6f7969fd7378b619fa082ef8b58c77ce
+  recorded_at: '2026-12-07T14:32:30+00:00'
+red_output: 'bash: bin/check-satoria-defects.sh: No such file or directory
+
+  (на чистой основной ветке задачи скрипта-оракула ещё нет: ни сборки, ни тестов,
+  ни проверки непрерывного звука, обложек и иконки)'
+passability: 'После реализации задачи скрипт проходит целиком на этой машине: cargo
+  build --release собирает крейт, cargo test --all-targets зелёный, python3 -m pytest
+  tests зелёный, `satoria --play tests/fixtures/tone.wav --seconds 3` отдаёт позицию
+  2.0 с и не больше одного потерянного кадра, `satoria --info` по фикстурам с встроенной
+  обложкой (mp3 и m4a) отдаёт «в файле», в растре мини-иконки есть голова ноты, а
+  входных материалов в репозитории нет. Прогон проверен локально: все семь шагов оракула
+  проходят, код возврата 0.'
+records:
+- id: O005_full_check
+  red_output: 'bash: bin/check-satoria-defects.sh: No such file or directory
+
+    (на чистой основной ветке задачи скрипта-оракула ещё нет: ни сборки, ни тестов,
+    ни проверки непрерывного звука, обложек и иконки)'
+  passability: 'После реализации задачи скрипт проходит целиком на этой машине: cargo
+    build --release собирает крейт, cargo test --all-targets зелёный, python3 -m pytest
+    tests зелёный, `satoria --play tests/fixtures/tone.wav --seconds 3` отдаёт позицию
+    2.0 с и не больше одного потерянного кадра, `satoria --info` по фикстурам с встроенной
+    обложкой (mp3 и m4a) отдаёт «в файле», в растре мини-иконки есть голова ноты,
+    а входных материалов в репозитории нет. Прогон проверен локально: все семь шагов
+    оракула проходят, код возврата 0.'

@@ -1,0 +1,11 @@
+# Слой integration задачи 005-satoria-defects.
+- id: T005_int_playback_continuous
+  layer: integration
+  covers: [R6, AC6]
+  file: tests/integration/test_binary.py
+  fn: test_playback_is_continuous
+- id: T005_int_embedded_cover
+  layer: integration
+  covers: [R3, AC3]
+  file: tests/integration/test_binary.py
+  fn: test_embedded_cover_is_found

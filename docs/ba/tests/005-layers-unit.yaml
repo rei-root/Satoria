@@ -1,0 +1,97 @@
+# Слой unit задачи 005-satoria-defects.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T005_unit_resampler_equal_rates
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_keeps_equal_rates
+- id: T005_unit_resampler_upsampling
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_interpolates_when_upsampling
+- id: T005_unit_resampler_downsampling
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_halves_samples_when_downsampling
+- id: T005_unit_resampler_silence
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_gives_silence_without_data
+- id: T005_unit_resampler_speed
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_accounts_for_speed
+- id: T005_unit_resampler_pitch
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_resampler_keeps_tone_pitch
+- id: T005_unit_decode_thread_stops
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_audio.py
+  fn: test_decode_thread_stops_on_request
+- id: T005_unit_id3v2_picture
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_id3v2_picture_is_found
+- id: T005_unit_mp4_picture
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_mp4_picture_is_found
+- id: T005_unit_no_picture
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_file_without_picture_has_none
+- id: T005_unit_picture_decodes
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_extracted_picture_is_a_decodable_cover
+- id: T005_unit_jpeg_cover
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_jpeg_cover_is_decoded
+- id: T005_unit_accent_on_panels
+  layer: unit
+  covers: [R7, R9, AC7]
+  file: tests/unit/test_theme.py
+  fn: test_accent_is_readable_on_panels
+- id: T005_unit_panel_surface
+  layer: unit
+  covers: [R9, AC7]
+  file: tests/unit/test_theme.py
+  fn: test_panel_surface_is_lighter_than_background
+- id: T005_unit_accent_source_default
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_settings.py
+  fn: test_accent_source_defaults_to_the_cover
+- id: T005_unit_accent_source_name
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_settings.py
+  fn: test_accent_source_is_read_by_name
+- id: T005_unit_tempo_estimate
+  layer: unit
+  covers: [R8, AC8]
+  file: tests/unit/test_audio.py
+  fn: test_click_track_gives_its_tempo
+- id: T005_unit_tempo_factor
+  layer: unit
+  covers: [R8, AC8]
+  file: tests/unit/test_audio.py
+  fn: test_tempo_factor_scales_with_speed
+- id: T005_unit_skipped_frame
+  layer: unit
+  covers: [R5, AC5]
+  file: tests/unit/test_particles.py
+  fn: test_skipped_frame_does_not_shift_the_picture

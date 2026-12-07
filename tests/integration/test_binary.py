@@ -51,3 +51,10 @@ def test_playback_is_continuous(binary):
     # Частота файла и устройства различаются — значит ресемплинг работает.
     assert data["device_rate"] == 48000, f"частота устройства: {data}"
     assert data["file_rate"] == 44100, f"частота файла: {data}"
+
+
+def test_embedded_cover_is_found(binary):
+    """Встроенная обложка находится и в mp3, и в m4a (R3)."""
+    for name in ("tone-with-cover.mp3", "tone-with-cover.m4a"):
+        data = json_output(binary, "--info", f"tests/fixtures/{name}")
+        assert data["artwork"] == "в файле", f"{name}: {data}"
