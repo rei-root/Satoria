@@ -73,7 +73,8 @@ pub struct SatoriaApp {
     cover_texture: Option<TextureHandle>,
     cover_pixels: Option<Vec<u8>>,
     cover_kind: Option<CoverKind>,
-    status: Option<String>,
+    /// Сообщение плеера: живёт в своей зоне и исчезает само.
+    notification: Option<Notification>,
     quality: Quality,
     frame_times: VecDeque<f32>,
     /// Момент запуска: от него считается фаза анимации.
@@ -143,7 +144,7 @@ impl SatoriaApp {
             cover_texture: None,
             cover_pixels: None,
             cover_kind: None,
-            status: None,
+            notification: None,
             quality: Quality::High,
             frame_times: VecDeque::new(),
             started: Instant::now(),
@@ -173,7 +174,7 @@ impl SatoriaApp {
 
     /// Открыть трек: запустить воспроизведение и подтянуть обложку.
     pub fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
-        self.status = None;
+        self.notification = None;
         match self.engine.open(path) {
             Ok(()) => {
                 let info = self.engine.info().cloned().unwrap_or_default();
@@ -193,11 +194,11 @@ impl SatoriaApp {
                 };
                 self.load_cover(ctx, path, info.artwork.clone());
                 if let Some(error) = self.engine.error() {
-                    self.status = Some(error.to_string());
+                    self.notify(error.to_string());
                 }
             }
             Err(error) => {
-                self.status = Some(error);
+                self.notify(error);
             }
         }
     }
@@ -288,6 +289,16 @@ impl SatoriaApp {
     /// времени.
     fn elapsed(&self) -> f32 {
         self.started.elapsed().as_secs_f32()
+    }
+
+    /// Показать сообщение в зоне уведомлений.
+    ///
+    /// Сообщение исчезает само: висящее сообщение закрывает пол-экрана.
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notification = Some(Notification {
+            text: text.into(),
+            at: Instant::now(),
+        });
     }
 
     /// Обновить качество по времени кадра.
@@ -904,7 +915,7 @@ impl SatoriaApp {
                     let _ = self.playlists.save();
                     new_name.clear();
                 } else {
-                    self.status = Some("Плейлист с таким именем уже есть".to_string());
+                    self.notify("Плейлист с таким именем уже есть");
                 }
             }
         });
@@ -1059,6 +1070,9 @@ impl SatoriaApp {
         let info_height = if compact { 96.0 } else { 118.0 };
         let transport_height = if compact { 118.0 } else { 132.0 };
         let footer_height = 34.0;
+        // Своя зона под уведомления: она всегда на месте, поэтому сообщение
+        // не сдвигает соседние элементы.
+        let notification_height = 26.0;
         let gap = 16.0;
         // Визуализация занимает свободное место колонки: волна — заметный
         // элемент композиции, а не тонкая полоска.
@@ -1066,6 +1080,7 @@ impl SatoriaApp {
             - info_height
             - transport_height
             - footer_height
+            - notification_height
             - gap * 2.0)
             .clamp(if compact { 84.0 } else { 104.0 }, if compact { 150.0 } else { 240.0 });
 
@@ -1077,6 +1092,10 @@ impl SatoriaApp {
         let transport_rect = Rect::from_min_size(
             Pos2::new(area.min.x, viz_rect.max.y + gap),
             Vec2::new(area.width(), transport_height),
+        );
+        let notification_rect = Rect::from_min_size(
+            Pos2::new(area.min.x, transport_rect.max.y + gap),
+            Vec2::new(area.width(), notification_height),
         );
         let footer_rect = Rect::from_min_size(
             Pos2::new(area.min.x, area.max.y - footer_height),
@@ -1110,11 +1129,58 @@ impl SatoriaApp {
         {
             let mut column = ui.new_child(
                 egui::UiBuilder::new()
+                    .max_rect(notification_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            self.draw_notification(&mut column, notification_rect);
+        }
+        {
+            let mut column = ui.new_child(
+                egui::UiBuilder::new()
                     .max_rect(footer_rect)
                     .layout(Layout::top_down(Align::Min)),
             );
             self.draw_footer(&mut column, footer_rect);
         }
+    }
+
+    /// Уведомление в своей зоне: по центру, с многоточием.
+    ///
+    /// Зона отдельная от футера, поэтому сообщение не заходит на соседние
+    /// элементы ни при какой ширине окна.
+    fn draw_notification(&mut self, ui: &mut Ui, rect: Rect) {
+        let palette = self.palette;
+        let Some(text) = self.notification_text() else {
+            return;
+        };
+        let font = FontId { size: 12.0, family: FontFamily::Proportional };
+        let painter = ui.painter();
+        let inner = rect.shrink(4.0);
+        // Текст по центру своей зоны, длинный — обрезан с многоточием.
+        let shown = fit_text(
+            painter,
+            &text,
+            FontId {
+                size: font.size,
+                family: FontFamily::Proportional,
+            },
+            palette.accent_secondary,
+            inner.width(),
+        );
+        let galley = painter.layout(shown, font, palette.accent_secondary, f32::INFINITY);
+        let x = inner.center().x - galley.size().x * 0.5;
+        let mut clipped = painter.clone();
+        clipped.set_clip_rect(inner);
+        clipped.galley(Pos2::new(x, inner.top()), galley, palette.accent_secondary);
+    }
+
+    /// Текст уведомления, если оно ещё не исчезло.
+    fn notification_text(&self) -> Option<String> {
+        let notification = self.notification.as_ref()?;
+        if notification.at.elapsed() > NOTIFICATION_TTL {
+            return None;
+        }
+        Some(notification.text.clone())
     }
 
     /// Обложка: карточка, сегментированный контур, ореол, кольцо с засечками.
@@ -1436,7 +1502,7 @@ impl SatoriaApp {
         .clicked()
         {
             let mode = self.queue.cycle_repeat();
-            self.status = Some(mode.label().to_string());
+            self.notify(mode.label().to_string());
         }
 
         // Второй ряд: громкость (свой ползунок) и скорость (список вариантов).
@@ -1704,7 +1770,7 @@ impl SatoriaApp {
         if open_response.clicked() {
             let path = self.manual_path.trim().to_string();
             if path.is_empty() {
-                self.status = Some("Введите путь к файлу или к папке".to_string());
+                self.notify("Введите путь к файлу или к папке");
             } else {
                 let candidate = PathBuf::from(path);
                 if candidate.is_dir() {
@@ -1715,22 +1781,10 @@ impl SatoriaApp {
             }
         }
 
-        // Статус: обрезан по своей зоне, чтобы не наезжать на поле пути.
-        let message = self
-            .status
-            .clone()
-            .or_else(|| self.engine.error().map(|e| e.to_string()));
+        // Устройство вывода: в футере, в своей зоне слева.
         let mut clipped = painter.clone();
         clipped.set_clip_rect(status_rect);
-        if let Some(message) = message {
-            clipped.text(
-                status_rect.left_top(),
-                egui::Align2::LEFT_TOP,
-                message,
-                FontId::proportional(12.0),
-                palette.accent_secondary,
-            );
-        } else if let Some(device) = self.engine.device_name() {
+        if let Some(device) = self.engine.device_name() {
             clipped.text(
                 status_rect.left_top(),
                 egui::Align2::LEFT_TOP,
@@ -1826,10 +1880,10 @@ impl SatoriaApp {
         match spawned {
             Ok(_) => {
                 self.scan_result = Some(receiver);
-                self.status = Some("сканирование папки…".to_string());
+                self.notify("сканирование папки…");
             }
             Err(error) => {
-                self.status = Some(format!("сканирование не запущено: {error}"));
+                self.notify(format!("сканирование не запущено: {error}"));
             }
         }
     }
@@ -1863,7 +1917,7 @@ impl SatoriaApp {
                 }
                 self.library.rebuild();
                 let skipped = self.library.skipped.len();
-                self.status = Some(format!(
+                self.notify(format!(
                     "треков: {}{}",
                     self.library.len(),
                     if skipped > 0 {
@@ -1873,7 +1927,7 @@ impl SatoriaApp {
                     }
                 ));
             }
-            Err(reason) => self.status = Some(reason),
+            Err(reason) => self.notify(reason),
         }
     }
 
@@ -2003,6 +2057,68 @@ impl Drop for SatoriaApp {
     }
 }
 
+
+/// Сообщение плеера: текст и момент показа.
+///
+/// Требование R4: сообщение живёт в своей зоне и исчезает само.
+#[derive(Clone, Debug)]
+struct Notification {
+    /// Текст сообщения.
+    text: String,
+    /// Когда показано.
+    at: Instant,
+}
+
+/// Сколько живёт уведомление.
+pub const NOTIFICATION_TTL: Duration = Duration::from_secs(4);
+
+/// Ширина текста в пунктах.
+fn text_width(
+    painter: &Painter,
+    text: &str,
+    size: f32,
+    family: FontFamily,
+    color: Color32,
+) -> f32 {
+    painter
+        .layout(
+            text.to_string(),
+            FontId { size, family },
+            color,
+            f32::INFINITY,
+        )
+        .size()
+        .x
+}
+
+/// Обрезать текст по ширине, с многоточием.
+///
+/// Текст уведомления не должен выходить за свою зону: лишнее обрезается, а
+/// в конце ставится многоточие.
+fn fit_text(painter: &Painter, text: &str, font: FontId, color: Color32, max_width: f32) -> String {
+    let size = font.size;
+    let family = font.family.clone();
+    let width = |value: &str| text_width(painter, value, size, family.clone(), color);
+    if width(text) <= max_width {
+        return text.to_string();
+    }
+    let ellipsis = "…";
+    let ellipsis_width = width(ellipsis);
+    let mut low = 0usize;
+    let mut high = text.chars().count();
+    while low < high {
+        let middle = (low + high + 1) / 2;
+        let prefix: String = text.chars().take(middle).collect();
+        if width(&prefix) + ellipsis_width <= max_width {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    let mut cut: String = text.chars().take(low).collect();
+    cut.push_str(ellipsis);
+    cut
+}
 
 /// Тонкий ползунок громкости: линия, заполненная часть и круглый бегунок.
 ///
