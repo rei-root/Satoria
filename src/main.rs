@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         cli::Command::Info { path } => info(&path),
         cli::Command::Palette { path } => palette(&path),
         cli::Command::Scan { path } => scan(&path),
+        cli::Command::Play { path, seconds } => play(&path, seconds),
         cli::Command::Run { file } => run(file),
     }
 }
@@ -162,6 +163,39 @@ fn palette(path: &Path) -> ExitCode {
         "accent_contrast_with_background": theme::contrast_ratio(accent, background),
         "text_contrast_with_background": theme::contrast_ratio(text, background),
         "text_on_accent": theme::text_on(accent) == egui::Color32::WHITE,
+    });
+    println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    ExitCode::SUCCESS
+}
+
+/// Проиграть файл без окна и отчитаться, как шло воспроизведение.
+///
+/// Режим нужен, чтобы измерить звук без дисплея: видно, шла ли позиция,
+/// хватало ли устройству данных и какое устройство играет.
+fn play(path: &Path, seconds: u32) -> ExitCode {
+    let mut engine = audio::AudioEngine::new();
+    if let Err(error) = engine.open(path) {
+        eprintln!("satoria: {error}");
+        return ExitCode::from(2);
+    }
+    let started = std::time::Instant::now();
+    while started.elapsed().as_secs_f32() < seconds as f32 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let elapsed = started.elapsed().as_secs_f32();
+    let position = engine.position().as_secs_f64();
+    let value = json!({
+        "path": path.to_string_lossy(),
+        "state": engine.state().label(),
+        "device": engine.device_name(),
+        "position_seconds": position,
+        "elapsed_seconds": elapsed,
+        "underruns": engine.underruns(),
+        "device_rate": engine.device_rate(),
+        "file_rate": engine.file_rate(),
+        "device_samples": engine.output_samples(),
+        "volume": engine.volume(),
+        "speed": engine.speed(),
     });
     println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
     ExitCode::SUCCESS

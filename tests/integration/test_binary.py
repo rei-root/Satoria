@@ -37,3 +37,15 @@ def test_version_and_help_are_available(binary):
     help_text = run_binary(binary, "--help")
     assert help_text.returncode == 0
     assert "--palette" in help_text.stdout
+
+
+def test_playback_is_continuous(binary):
+    """Файл играет непрерывно: позиция идёт, потерь данных нет (R6)."""
+    data = json_output(binary, "--play", "tests/fixtures/tone.wav", "--seconds", "3")
+    assert data["state"] == "воспроизведение"
+    # Позиция дошла до конца двухсекундной фикстуры.
+    assert data["position_seconds"] >= 1.9, f"позиция: {data}"
+    assert data["underruns"] == 0, f"потери данных: {data}"
+    # Частота файла и устройства различаются — значит ресемплинг работает.
+    assert data["device_rate"] == 48000, f"частота устройства: {data}"
+    assert data["file_rate"] == 44100, f"частота файла: {data}"

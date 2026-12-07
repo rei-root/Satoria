@@ -15,6 +15,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::audio::analysis::{AnalysisFrame, Analyzer};
 use crate::audio::decode::{Decoder, TrackInfo};
+use crate::audio::resample::Resampler;
 use crate::state::PlayerState;
 
 /// Буфер моно-сэмплов.
@@ -22,6 +23,9 @@ type Ring = Arc<Mutex<VecDeque<f32>>>;
 
 /// Предел буфера: две секунды звука.
 const RING_LIMIT: usize = 96_000;
+
+/// Запас сэмплов в буфере: полсекунды вперёд.
+const TARGET_BUFFER: usize = 24_000;
 
 /// Звуковой движок плеера.
 pub struct AudioEngine {
@@ -33,10 +37,24 @@ pub struct AudioEngine {
     volume: f32,
     speed: f32,
     playing: Arc<AtomicBool>,
+    /// Файл закончился: тишина после конца трека — не потеря данных.
+    ended: Arc<AtomicBool>,
+    /// Поток-декодер должен остановиться: без этого флаг смены трека
+    /// подвешивает приложение — поток декодирования никогда не выходит из
+    /// ожидания, и его join() не возвращается.
+    stop_requested: Arc<AtomicBool>,
     decoded_frames: Arc<AtomicU64>,
+    /// Сэмплы файла, ушедшие в устройство: по ним считается позиция.
+    consumed_frames: Arc<AtomicU64>,
+    /// Сколько раз колбэку не хватило данных.
+    underruns: Arc<AtomicU64>,
+    /// Сколько сэмплов устройства выдано.
+    output_samples: Arc<AtomicU64>,
     file_rate: Arc<AtomicU32>,
     ring: Ring,
     analysis_ring: Ring,
+    /// Ресемплер: частота файла → частота устройства.
+    resampler: Arc<Mutex<Resampler>>,
     frame: Arc<Mutex<AnalysisFrame>>,
     seek_request: Arc<Mutex<Option<Duration>>>,
     worker: Option<JoinHandle<()>>,
@@ -65,10 +83,16 @@ impl AudioEngine {
             volume: 0.8,
             speed: 1.0,
             playing: Arc::new(AtomicBool::new(false)),
+            ended: Arc::new(AtomicBool::new(false)),
+            stop_requested: Arc::new(AtomicBool::new(false)),
             decoded_frames: Arc::new(AtomicU64::new(0)),
+            consumed_frames: Arc::new(AtomicU64::new(0)),
+            underruns: Arc::new(AtomicU64::new(0)),
+            output_samples: Arc::new(AtomicU64::new(0)),
             file_rate: Arc::new(AtomicU32::new(0)),
             ring: Arc::new(Mutex::new(VecDeque::new())),
             analysis_ring: Arc::new(Mutex::new(VecDeque::new())),
+            resampler: Arc::new(Mutex::new(Resampler::new())),
             frame: Arc::new(Mutex::new(AnalysisFrame::default())),
             seek_request: Arc::new(Mutex::new(None)),
             worker: None,
@@ -116,20 +140,41 @@ impl AudioEngine {
     }
 
     /// Текущая позиция воспроизведения.
+    ///
+    /// Позиция — это число сэмплов файла, ушедших в устройство: она не
+    /// зависит ни от частоты устройства, ни от скорости воспроизведения.
     pub fn position(&self) -> Duration {
         let rate = self.file_rate.load(Ordering::Relaxed) as f64;
         if rate <= 0.0 {
             return Duration::ZERO;
         }
-        let decoded = self.decoded_frames.load(Ordering::Relaxed) as f64 / rate;
-        let buffered = self.ring.lock().map(|ring| ring.len()).unwrap_or(0) as f64
-            / self.device_rate.max(1) as f64;
-        Duration::from_secs_f64((decoded - buffered).max(0.0))
+        let consumed = self.consumed_frames.load(Ordering::Relaxed) as f64;
+        Duration::from_secs_f64((consumed / rate).max(0.0))
     }
 
     /// Кадр анализа для визуализации.
     pub fn analysis(&self) -> AnalysisFrame {
         self.frame.lock().map(|frame| frame.clone()).unwrap_or_default()
+    }
+
+    /// Сколько раз устройству не хватило данных: «хруст и тишина».
+    pub fn underruns(&self) -> u64 {
+        self.underruns.load(Ordering::Relaxed)
+    }
+
+    /// Сколько сэмплов устройства выдано за всё время.
+    pub fn output_samples(&self) -> u64 {
+        self.output_samples.load(Ordering::Relaxed)
+    }
+
+    /// Частота устройства вывода.
+    pub fn device_rate(&self) -> u32 {
+        self.device_rate
+    }
+
+    /// Частота сэмплов файла.
+    pub fn file_rate(&self) -> u32 {
+        self.file_rate.load(Ordering::Relaxed)
     }
 
     /// Открыть трек и начать воспроизведение.
@@ -149,84 +194,46 @@ impl AudioEngine {
         self.device_name = device_name;
 
         self.file_rate.store(file_rate, Ordering::Relaxed);
+        self.ended.store(false, Ordering::Relaxed);
         self.decoded_frames.store(0, Ordering::Relaxed);
+        self.consumed_frames.store(0, Ordering::Relaxed);
         self.ring.lock().map(|mut r| r.clear()).ok();
         self.analysis_ring.lock().map(|mut r| r.clear()).ok();
+        self.resampler.lock().map(|mut r| r.reset()).ok();
 
         let ring = Arc::clone(&self.ring);
         let analysis_ring = Arc::clone(&self.analysis_ring);
         let playing = Arc::clone(&self.playing);
+        let ended = Arc::clone(&self.ended);
+        let stop_requested = Arc::clone(&self.stop_requested);
         let decoded_frames = Arc::clone(&self.decoded_frames);
+        let consumed_frames = Arc::clone(&self.consumed_frames);
         let seek_request = Arc::clone(&self.seek_request);
+        let resampler = Arc::clone(&self.resampler);
         let frame = Arc::clone(&self.frame);
+        stop_requested.store(false, Ordering::Relaxed);
+
+        let context = DecodeContext {
+            ring,
+            analysis_ring,
+            playing,
+            ended,
+            stop_requested,
+            decoded_frames,
+            consumed_frames,
+            seek_request,
+            resampler,
+            frame,
+            file_rate,
+        };
 
         let worker = std::thread::Builder::new()
             .name("satoria-decode".to_string())
-            .spawn(move || {
-                let mut decoder = decoder;
-                let mut analyzer = Analyzer::new();
-                let mut position = Duration::ZERO;
-                loop {
-                    if let Ok(mut request) = seek_request.lock() {
-                        if let Some(target) = request.take() {
-                            if decoder.seek(target).is_ok() {
-                                position = target;
-                                ring.lock().map(|mut r| r.clear()).ok();
-                                analysis_ring.lock().map(|mut r| r.clear()).ok();
-                                decoded_frames
-                                    .store((target.as_secs_f64() * file_rate as f64) as u64, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    if !playing.load(Ordering::Relaxed) {
-                        std::thread::sleep(Duration::from_millis(40));
-                        continue;
-                    }
-                    match decoder.read_samples() {
-                        Ok(samples) if samples.is_empty() => {
-                            playing.store(false, Ordering::Relaxed);
-                            break;
-                        }
-                        Ok(samples) => {
-                            position += Duration::from_secs_f64(samples.len() as f64 / file_rate as f64);
-                            decoded_frames.store(
-                                (position.as_secs_f64() * file_rate as f64) as u64,
-                                Ordering::Relaxed,
-                            );
-                            if let Ok(mut ring) = ring.lock() {
-                                ring.extend(samples.iter().copied());
-                                while ring.len() > RING_LIMIT {
-                                    ring.pop_front();
-                                }
-                            }
-                            if let Ok(mut analysis) = analysis_ring.lock() {
-                                analysis.extend(samples.iter().copied());
-                                while analysis.len() > 16_384 {
-                                    analysis.pop_front();
-                                }
-                            }
-                            let chunk: Vec<f32> = analysis_ring
-                                .lock()
-                                .map(|mut a| a.drain(..).collect())
-                                .unwrap_or_default();
-                            if !chunk.is_empty() {
-                                let analyzed = analyzer.analyze(&chunk);
-                                if let Ok(mut slot) = frame.lock() {
-                                    *slot = analyzed;
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            playing.store(false, Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                }
-            })
+            .spawn(move || context.run(decoder))
             .map_err(|e| format!("поток декодирования не запущен: {e}"))?;
         self.worker = Some(worker);
 
-        self.start_stream(device_rate, channels)?;
+        self.start_stream()?;
         self.playing.store(true, Ordering::Relaxed);
         self.state = PlayerState::Playing;
         self.info = Some(info);
@@ -254,7 +261,7 @@ impl AudioEngine {
     }
 
     /// Создать поток вывода.
-    fn start_stream(&mut self, device_rate: u32, channels: u16) -> Result<(), String> {
+    fn start_stream(&mut self) -> Result<(), String> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -264,26 +271,38 @@ impl AudioEngine {
             .map_err(|e| device_error("устройство вывода недоступно", &e))?;
         let sample_format = supported.sample_format();
         let config = supported.config();
+        // Частота устройства — из той же конфигурации, по которой строится
+        // поток: иначе ресемплинг считает шаг по одной частоте, а играет по
+        // другой.
+        let device_rate = config.sample_rate.max(1);
+        let channels = config.channels.max(1);
 
-        let ring = Arc::clone(&self.ring);
-        let playing = Arc::clone(&self.playing);
-        let volume_bits = Arc::clone(&self.volume_bits);
-        let speed_bits = Arc::clone(&self.speed_bits);
+        let state = Arc::new(OutputState {
+            ring: Arc::clone(&self.ring),
+            resampler: Arc::clone(&self.resampler),
+            playing: Arc::clone(&self.playing),
+            ended: Arc::clone(&self.ended),
+            volume_bits: Arc::clone(&self.volume_bits),
+            speed_bits: Arc::clone(&self.speed_bits),
+            file_rate: Arc::clone(&self.file_rate),
+            consumed_frames: Arc::clone(&self.consumed_frames),
+            device_rate,
+            channels,
+            underruns: Arc::clone(&self.underruns),
+            output_samples: Arc::clone(&self.output_samples),
+        });
 
         let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
         let stream = match sample_format {
             cpal::SampleFormat::I16 => {
-                let ring = Arc::clone(&ring);
-                let playing = Arc::clone(&playing);
-                let volume_bits = Arc::clone(&volume_bits);
-                let speed_bits = Arc::clone(&speed_bits);
+                let state = Arc::clone(&state);
                 device
                     .build_output_stream::<i16, _, _>(
                         config,
                         move |data, _| {
                             let mut floats = vec![0.0f32; data.len()];
-                            fill_output(&mut floats, &ring, &playing, &volume_bits, &speed_bits);
+                            fill_output(&mut floats, &state);
                             for (target, source) in data.iter_mut().zip(floats.iter()) {
                                 *target = (source * i16::MAX as f32) as i16;
                             }
@@ -294,16 +313,13 @@ impl AudioEngine {
                     .map_err(|e| format!("поток вывода не создан: {e}"))?
             }
             cpal::SampleFormat::U16 => {
-                let ring = Arc::clone(&ring);
-                let playing = Arc::clone(&playing);
-                let volume_bits = Arc::clone(&volume_bits);
-                let speed_bits = Arc::clone(&speed_bits);
+                let state = Arc::clone(&state);
                 device
                     .build_output_stream::<u16, _, _>(
                         config,
                         move |data, _| {
                             let mut floats = vec![0.0f32; data.len()];
-                            fill_output(&mut floats, &ring, &playing, &volume_bits, &speed_bits);
+                            fill_output(&mut floats, &state);
                             for (target, source) in data.iter_mut().zip(floats.iter()) {
                                 *target = (source * u16::MAX as f32) as u16;
                             }
@@ -314,15 +330,12 @@ impl AudioEngine {
                     .map_err(|e| format!("поток вывода не создан: {e}"))?
             }
             _ => {
-                let ring = Arc::clone(&ring);
-                let playing = Arc::clone(&playing);
-                let volume_bits = Arc::clone(&volume_bits);
-                let speed_bits = Arc::clone(&speed_bits);
+                let state = Arc::clone(&state);
                 device
                     .build_output_stream::<f32, _, _>(
                         config,
                         move |data, _| {
-                            fill_output(data, &ring, &playing, &volume_bits, &speed_bits);
+                            fill_output(data, &state);
                         },
                         error_sink(Arc::clone(&errors)),
                         None,
@@ -335,7 +348,8 @@ impl AudioEngine {
             .play()
             .map_err(|e| format!("воспроизведение не запущено: {e}"))?;
         self.stream = Some(stream);
-        let _ = device_rate;
+        self.device_rate = device_rate;
+        self.channels = channels;
         Ok(())
     }
 
@@ -388,6 +402,9 @@ impl AudioEngine {
     /// Остановить воспроизведение и освободить ресурсы.
     pub fn stop(&mut self) {
         self.playing.store(false, Ordering::Relaxed);
+        // Поток декодирования должен выйти из ожидания: иначе join() не
+        // вернётся и смена трека подвесит приложение.
+        self.stop_requested.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -398,8 +415,162 @@ impl AudioEngine {
         self.error = None;
         self.ring.lock().map(|mut r| r.clear()).ok();
         self.analysis_ring.lock().map(|mut r| r.clear()).ok();
+        self.resampler.lock().map(|mut r| r.reset()).ok();
         self.decoded_frames.store(0, Ordering::Relaxed);
+        self.consumed_frames.store(0, Ordering::Relaxed);
     }
+}
+
+/// Поток декодирования: читает файл, кладёт сэмплы в буфер и считает анализ.
+///
+/// Отдельная структура, а не замыкание: цикл читается и проверяется сам по
+/// себе — в частности, он обязан выходить по флагу остановки, иначе смена
+/// трека подвешивает приложение.
+struct DecodeContext {
+    /// Кольцевой буфер сэмплов файла.
+    ring: Ring,
+    /// Буфер для анализа сигнала.
+    analysis_ring: Ring,
+    /// Играет ли сейчас плеер.
+    playing: Arc<AtomicBool>,
+    /// Файл закончился.
+    ended: Arc<AtomicBool>,
+    /// Остановить поток декодирования.
+    stop_requested: Arc<AtomicBool>,
+    /// Декодированные сэмплы файла.
+    decoded_frames: Arc<AtomicU64>,
+    /// Сэмплы файла, ушедшие в устройство.
+    consumed_frames: Arc<AtomicU64>,
+    /// Запрос перемотки.
+    seek_request: Arc<Mutex<Option<Duration>>>,
+    /// Ресемплер: при перемотке его состояние сбрасывается.
+    resampler: Arc<Mutex<Resampler>>,
+    /// Последний кадр анализа.
+    frame: Arc<Mutex<AnalysisFrame>>,
+    /// Частота сэмплов файла.
+    file_rate: u32,
+}
+
+impl DecodeContext {
+    /// Читать файл, пока не попросят остановиться.
+    fn run(self, mut decoder: Decoder) {
+        let mut analyzer = Analyzer::new();
+        let mut position = Duration::ZERO;
+        loop {
+            if self.stop_requested.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Ok(mut request) = self.seek_request.lock() {
+                if let Some(target) = request.take() {
+                    if decoder.seek(target).is_ok() {
+                        position = target;
+                        self.ring.lock().map(|mut r| r.clear()).ok();
+                        self.analysis_ring.lock().map(|mut r| r.clear()).ok();
+                        self.resampler.lock().map(|mut r| r.reset()).ok();
+                        let target_frames = (target.as_secs_f64() * self.file_rate as f64) as u64;
+                        self.decoded_frames.store(target_frames, Ordering::Relaxed);
+                        self.consumed_frames.store(target_frames, Ordering::Relaxed);
+                    }
+                }
+            }
+            if !self.playing.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            match decoder.read_samples() {
+                Ok(samples) if samples.is_empty() => {
+                    // Конец файла: сначала отдаём устройству то, что осталось
+                    // в буфере, и только потом останавливаем воспроизведение —
+                    // иначе конец трека пропадает.
+                    self.ended.store(true, Ordering::Relaxed);
+                    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                    loop {
+                        let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
+                        if queued == 0 || std::time::Instant::now() > deadline {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    self.playing.store(false, Ordering::Relaxed);
+                    break;
+                }
+                Ok(samples) => {
+                    position +=
+                        Duration::from_secs_f64(samples.len() as f64 / self.file_rate as f64);
+                    self.decoded_frames.store(
+                        (position.as_secs_f64() * self.file_rate as f64) as u64,
+                        Ordering::Relaxed,
+                    );
+                    if let Ok(mut ring) = self.ring.lock() {
+                        ring.extend(samples.iter().copied());
+                        while ring.len() > RING_LIMIT {
+                            ring.pop_front();
+                        }
+                    }
+                    // Декодер не должен обгонять воспроизведение: иначе буфер
+                    // переполняется, лишние сэмплы выбрасываются, и позиция
+                    // плеера уезжает вперёд. Держим в буфере полсекунды запаса.
+                    let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
+                    if queued > TARGET_BUFFER {
+                        let excess = (queued - TARGET_BUFFER) as f64 / self.file_rate as f64;
+                        std::thread::sleep(Duration::from_secs_f64(excess.min(0.2)));
+                    }
+                    if let Ok(mut analysis) = self.analysis_ring.lock() {
+                        analysis.extend(samples.iter().copied());
+                        while analysis.len() > 16_384 {
+                            analysis.pop_front();
+                        }
+                    }
+                    let chunk: Vec<f32> = self
+                        .analysis_ring
+                        .lock()
+                        .map(|mut a| a.drain(..).collect())
+                        .unwrap_or_default();
+                    if !chunk.is_empty() {
+                        let analyzed = analyzer.analyze(&chunk);
+                        if let Ok(mut slot) = self.frame.lock() {
+                            *slot = analyzed;
+                        }
+                    }
+                }
+                Err(_) => {
+                    self.playing.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Состояние, из которого колбэк вывода берёт данные.
+///
+/// Отдельная структура: колбэк живёт дольше вызова, поэтому всё, что ему
+/// нужно, — общие дуги и атомики, а не ссылки на движок.
+struct OutputState {
+    /// Кольцевой буфер сэмплов файла.
+    ring: Ring,
+    /// Ресемплер: частота файла → частота устройства.
+    resampler: Arc<Mutex<Resampler>>,
+    /// Играет ли сейчас плеер.
+    playing: Arc<AtomicBool>,
+    /// Файл закончился.
+    ended: Arc<AtomicBool>,
+    /// Громкость 0..1.
+    volume_bits: Arc<AtomicU32>,
+    /// Скорость воспроизведения.
+    speed_bits: Arc<AtomicU32>,
+    /// Частота сэмплов файла.
+    file_rate: Arc<AtomicU32>,
+    /// Сколько сэмплов файла ушло в устройство.
+    consumed_frames: Arc<AtomicU64>,
+    /// Частота устройства вывода.
+    device_rate: u32,
+    /// Число каналов устройства вывода.
+    channels: u16,
+    /// Сколько раз колбэку не хватило данных: это «хруст и тишина».
+    underruns: Arc<AtomicU64>,
+    /// Сколько сэмплов устройства выдано: по ним виден реальный темп колбэка.
+    output_samples: Arc<AtomicU64>,
 }
 
 /// Ошибка устройства вывода на русском: cpal сообщает по-английски.
@@ -425,50 +596,75 @@ fn error_sink(
     }
 }
 
-/// Заполнить буфер вывода сэмплами из кольцевого буфера с учётом скорости.
-fn fill_output(
-    data: &mut [f32],
-    ring: &Ring,
-    playing: &AtomicBool,
-    volume_bits: &AtomicU32,
-    speed_bits: &AtomicU32,
-) {
-    let volume = f32::from_bits(volume_bits.load(Ordering::Relaxed));
-    let speed = f32::from_bits(speed_bits.load(Ordering::Relaxed)).clamp(0.25, 4.0);
-    if !playing.load(Ordering::Relaxed) {
+/// Заполнить буфер вывода сэмплами устройства.
+///
+/// Сэмплы файла приводятся к частоте устройства ресемплером: шаг учитывает
+/// и разницу частот, и скорость воспроизведения. Если данных не хватает —
+/// пишется тишина, а не мусор.
+fn fill_output(data: &mut [f32], state: &OutputState) {
+    let volume = f32::from_bits(state.volume_bits.load(Ordering::Relaxed));
+    let speed = f32::from_bits(state.speed_bits.load(Ordering::Relaxed)).clamp(0.25, 4.0);
+    if !state.playing.load(Ordering::Relaxed) {
         for sample in data.iter_mut() {
             *sample = 0.0;
         }
         return;
     }
-    let mut buffer: Vec<f32> = Vec::with_capacity(data.len());
-    {
-        let Ok(mut guard) = ring.lock() else {
+    let channels = state.channels.max(1) as usize;
+    let frames = data.len() / channels;
+    if frames == 0 {
+        return;
+    }
+    let mut resampler = match state.resampler.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
             for sample in data.iter_mut() {
                 *sample = 0.0;
             }
             return;
-        };
-        while buffer.len() < data.len() {
-            match guard.pop_front() {
-                Some(sample) => buffer.push(sample),
+        }
+    };
+    resampler.set_ratio(
+        state.file_rate.load(Ordering::Relaxed),
+        state.device_rate,
+        speed,
+    );
+    // Забираем из кольцевого буфера столько сэмплов файла, сколько нужно на
+    // этот блок: шаг ресемплера известен, значит и потребление известно.
+    let needed = (frames as f64 * resampler.ratio()).ceil() as usize + 2;
+    let mut taken = 0usize;
+    if let Ok(mut ring) = state.ring.lock() {
+        while taken < needed {
+            match ring.pop_front() {
+                Some(sample) => {
+                    resampler.push_one(sample);
+                    taken += 1;
+                }
                 None => break,
             }
         }
     }
-    let produced = buffer.len();
-    for (index, sample) in data.iter_mut().enumerate() {
-        let position = index as f32 * speed;
-        let base = position.floor() as usize;
-        let frac = position - base as f32;
-        let value = if base + 1 < produced {
-            buffer[base] * (1.0 - frac) + buffer[base + 1] * frac
-        } else if base < produced {
-            buffer[base]
-        } else {
-            0.0
-        };
-        *sample = value * volume;
+    state
+        .consumed_frames
+        .fetch_add(taken as u64, Ordering::Relaxed);
+    state
+        .output_samples
+        .fetch_add(frames as u64, Ordering::Relaxed);
+    for frame in 0..frames {
+        let value = match resampler.next() {
+            Some(value) => value,
+            None => {
+                // Данных не хватает — тишина, а не мусор. После конца файла
+                // тишина — это конец трека, а не потеря данных.
+                if !state.ended.load(Ordering::Relaxed) {
+                    state.underruns.fetch_add(1, Ordering::Relaxed);
+                }
+                0.0
+            }
+        } * volume;
+        for channel in 0..channels {
+            data[frame * channels + channel] = value;
+        }
     }
 }
 
@@ -515,5 +711,34 @@ mod tests {
         let mut engine = AudioEngine::new();
         let result = engine.open(Path::new("/nonexistent/track.mp3"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn decode_thread_stops_on_request() {
+        // Поток декодирования обязан выходить по флагу остановки: иначе
+        // смена трека (а это join потока) подвешивает приложение.
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.wav");
+        let mut decoder = Decoder::open(&fixture).expect("фикстура должна открываться");
+        let context = DecodeContext {
+            ring: Arc::new(Mutex::new(VecDeque::new())),
+            analysis_ring: Arc::new(Mutex::new(VecDeque::new())),
+            playing: Arc::new(AtomicBool::new(true)),
+            ended: Arc::new(AtomicBool::new(false)),
+            stop_requested: Arc::new(AtomicBool::new(false)),
+            decoded_frames: Arc::new(AtomicU64::new(0)),
+            consumed_frames: Arc::new(AtomicU64::new(0)),
+            seek_request: Arc::new(Mutex::new(None)),
+            resampler: Arc::new(Mutex::new(Resampler::new())),
+            frame: Arc::new(Mutex::new(AnalysisFrame::default())),
+            file_rate: 44_100,
+        };
+        let stop_requested = Arc::clone(&context.stop_requested);
+        let handle = std::thread::spawn(move || context.run(decoder));
+        // Даём потоку начать и тут же просим его остановиться.
+        std::thread::sleep(Duration::from_millis(120));
+        stop_requested.store(true, Ordering::Relaxed);
+        handle
+            .join()
+            .expect("поток декодирования должен завершиться");
     }
 }

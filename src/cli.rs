@@ -27,10 +27,17 @@ pub enum Command {
         /// Путь к изображению обложки.
         path: PathBuf,
     },
-    /// Просканировать папку и вывести индекс библиотеки в JSON.
+    /// Сканировать папку и вывести индекс библиотеки в JSON.
     Scan {
         /// Путь к папке с музыкой.
         path: PathBuf,
+    },
+    /// Проиграть файл без окна и сообщить, как шло воспроизведение.
+    Play {
+        /// Путь к аудиофайлу.
+        path: PathBuf,
+        /// Сколько секунд играть.
+        seconds: u32,
     },
 }
 
@@ -43,14 +50,18 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria --info <ФАЙЛ>         метаданные трека в JSON
     satoria --palette <ОБЛОЖКА>   акцент и контрасты по обложке в JSON
     satoria --scan <ПАПКА>        индекс библиотеки по папке в JSON
+    satoria --play <ФАЙЛ>        проиграть файл без окна и отчитаться в JSON
+    satoria --seconds <N>        сколько секунд играть в режиме --play (по умолчанию 3)
     satoria --version             версия
     satoria --help                эта справка
-";
+    ";
 
 /// Разобрать аргументы командной строки.
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut iter = args.iter();
     let mut file: Option<PathBuf> = None;
+    let mut play: Option<(PathBuf, u32)> = None;
+    let mut seconds: Option<u32> = None;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--version" | "-V" => return Ok(Command::Version),
@@ -73,6 +84,20 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     path: PathBuf::from(value),
                 });
             }
+            "--play" => {
+                let value = iter.next().ok_or("--play требует путь к файлу")?;
+                play = Some((PathBuf::from(value), 3));
+            }
+            "--seconds" => {
+                let value = iter.next().ok_or("--seconds требует число")?;
+                let parsed = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("--seconds: не число: {value}"))?;
+                if parsed == 0 {
+                    return Err("--seconds: должно быть больше нуля".to_string());
+                }
+                seconds = Some(parsed);
+            }
             other if other.starts_with('-') => {
                 return Err(format!("неизвестный аргумент: {other}"));
             }
@@ -83,6 +108,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 file = Some(PathBuf::from(other));
             }
         }
+    }
+    if let Some((path, default)) = play {
+        return Ok(Command::Play {
+            path,
+            seconds: seconds.unwrap_or(default),
+        });
     }
     Ok(Command::Run { file })
 }
@@ -149,5 +180,29 @@ mod tests {
     #[test]
     fn two_tracks_are_an_error() {
         assert!(parse(&args(&["a.mp3", "b.mp3"])).is_err());
+    }
+
+    #[test]
+    fn play_takes_a_file_and_optional_seconds() {
+        assert_eq!(
+            parse(&args(&["--play", "/tmp/tone.wav"])).unwrap(),
+            Command::Play {
+                path: PathBuf::from("/tmp/tone.wav"),
+                seconds: 3,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["--play", "/tmp/tone.wav", "--seconds", "5"])).unwrap(),
+            Command::Play {
+                path: PathBuf::from("/tmp/tone.wav"),
+                seconds: 5,
+            }
+        );
+    }
+
+    #[test]
+    fn play_seconds_must_be_a_positive_number() {
+        assert!(parse(&args(&["--play", "/tmp/tone.wav", "--seconds", "0"])).is_err());
+        assert!(parse(&args(&["--play", "/tmp/tone.wav", "--seconds", "x"])).is_err());
     }
 }

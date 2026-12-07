@@ -43,3 +43,38 @@ def test_engine_clamps_volume_and_speed(project_root):
 def test_motion_setting_is_read(project_root):
     """Системная настройка уменьшения анимации читается (R10)."""
     cargo_test(project_root, "motion::tests::gtk_settings_are_parsed")
+
+
+def test_resampler_keeps_equal_rates(project_root):
+    """Одинаковые частоты: сэмплы проходят без изменений (R6)."""
+    cargo_test(project_root, "audio::resample::tests::equal_rates_pass_samples_unchanged")
+
+
+def test_resampler_interpolates_when_upsampling(project_root):
+    """Файл медленнее устройства: между сэмплами интерполяция (R6)."""
+    cargo_test(project_root, "audio::resample::tests::upsampling_interpolates_between_neighbours")
+
+
+def test_resampler_halves_samples_when_downsampling(project_root):
+    """Файл быстрее устройства: сэмплов вдвое меньше (R6)."""
+    cargo_test(project_root, "audio::resample::tests::downsampling_halves_the_number_of_samples")
+
+
+def test_resampler_gives_silence_without_data(project_root):
+    """Нет данных — тишина, а не мусор (R6)."""
+    cargo_test(project_root, "audio::resample::tests::missing_data_yields_silence_not_noise")
+
+
+def test_resampler_accounts_for_speed(project_root):
+    """Скорость воспроизведения меняет шаг ресемплинга (R6)."""
+    cargo_test(project_root, "audio::resample::tests::speed_changes_the_step")
+
+
+def test_resampler_keeps_tone_pitch(project_root):
+    """Тон после ресемплинга звучит на той же частоте (R6)."""
+    cargo_test(project_root, "audio::resample::tests::tone_keeps_its_pitch_after_resampling")
+
+
+def test_decode_thread_stops_on_request(project_root):
+    """Поток декодирования выходит по остановке — смена трека не вешает (R6)."""
+    cargo_test(project_root, "audio::engine::tests::decode_thread_stops_on_request")
