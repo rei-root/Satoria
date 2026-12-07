@@ -109,8 +109,12 @@ for track in tracks:
     )
     assert result.returncode == 0, f"{track.name}: {result.stderr}"
     data = json.loads(result.stdout)
+    report = data.get("underrun_report")
+    assert report is not None, (
+        f"{track.name}: в отчёте нет журнала потерь — позиция потери не видна"
+    )
     assert data["underruns"] == 0, (
-        f"{track.name}: потери данных {data['underruns']} — {data['underrun_report']}"
+        f"{track.name}: потери данных {data['underruns']} — {report}"
     )
     print(f"{track.name}: потерь нет, позиция {data['position_seconds']:.1f} с")
 print(f"проверено треков: {len(tracks)}")
@@ -140,11 +144,12 @@ assert "contain_rect" in app, "обложка не вписывается цел
 assert "full_uv" in app, "обложка рисуется не целиком"
 
 # Число полос визуализации не зависит от качества.
-assert "spectrum_bands" not in state, "качество всё ещё задаёт число полос"
+assert "pub fn spectrum_bands" not in state, "качество всё ещё задаёт число полос"
 assert "quality.spectrum_bands" not in app, "качество всё ещё задаёт число полос"
 
-# Зона статуса в футере исчезла.
-assert "устройство:" not in app, "в футере снова есть строка «устройство: …»"
+# Зона статуса в футере исчезла: имя устройства больше не рисуется.
+assert "engine.device_name()" not in app, "в футере снова есть строка «устройство: …»"
+assert 'format!("устройство:' not in app, "в футере снова есть строка «устройство: …»"
 
 # Шаг колеса пропорционален прокрутке.
 assert "signum() * 0.05" not in app, "шаг колеса снова по знаку"

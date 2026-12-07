@@ -1,0 +1,17 @@
+# Слой integration задачи 007-satoria-fixes.
+# Проверка собранного бинаря в режимах без графики: --play.
+- id: T007_int_no_loss
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_fixes.py
+  fn: test_play_reports_no_data_loss
+- id: T007_int_loss_position
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_fixes.py
+  fn: test_play_reports_the_loss_position
+- id: T007_int_play_report
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_fixes.py
+  fn: test_play_reports_the_device_and_the_position

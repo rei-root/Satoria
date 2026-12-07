@@ -1,0 +1,92 @@
+# Слой unit задачи 007-satoria-fixes.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T007_unit_footer_status_gone
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_fixes.py
+  fn: test_footer_has_no_status_zone
+- id: T007_unit_footer_narrow
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_fixes.py
+  fn: test_footer_path_input_stays_bounded
+- id: T007_unit_resampler_block
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_fixes.py
+  fn: test_resampler_keeps_the_whole_block
+- id: T007_unit_analysis_clock
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_fixes.py
+  fn: test_analysis_publishes_on_its_own_clock
+- id: T007_unit_analysis_stop
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_fixes.py
+  fn: test_analysis_thread_stops
+- id: T007_unit_buffer_margin
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_fixes.py
+  fn: test_buffer_holds_two_seconds
+- id: T007_unit_volume_wheel
+  layer: unit
+  covers: [R4, AC4]
+  file: tests/unit/test_fixes.py
+  fn: test_volume_wheel_step_is_proportional
+- id: T007_unit_bands_from_layout
+  layer: unit
+  covers: [R10, AC10]
+  file: tests/unit/test_fixes.py
+  fn: test_spectrum_bands_come_from_the_layout
+- id: T007_unit_quality_structure
+  layer: unit
+  covers: [R10, AC10]
+  file: tests/unit/test_fixes.py
+  fn: test_quality_keeps_the_visualization_structure
+- id: T007_unit_cover_contained
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_fixes.py
+  fn: test_cover_is_contained
+- id: T007_unit_next_album
+  layer: unit
+  covers: [R9, AC9]
+  file: tests/unit/test_fixes.py
+  fn: test_next_album_follows_the_library_order
+- id: T007_unit_visible_albums
+  layer: unit
+  covers: [R9, AC9]
+  file: tests/unit/test_fixes.py
+  fn: test_visible_albums_follow_the_search
+- id: T007_unit_tempo_speed
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_fixes.py
+  fn: test_tempo_speed_is_calm_and_fast
+- id: T007_unit_tempo_range
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_fixes.py
+  fn: test_tempo_factor_range
+- id: T007_unit_particles_tempo
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_fixes.py
+  fn: test_particles_follow_the_tempo_phase
+- id: T007_unit_background_dense
+  layer: unit
+  covers: [R11, AC11]
+  file: tests/unit/test_fixes.py
+  fn: test_background_is_dense
+- id: T007_unit_background_alive
+  layer: unit
+  covers: [R11, AC11]
+  file: tests/unit/test_fixes.py
+  fn: test_background_elements_come_and_go
+- id: T007_unit_collapsed_saved
+  layer: unit
+  covers: [R8, AC8]
+  file: tests/unit/test_fixes.py
+  fn: test_collapsed_library_survives_restart
