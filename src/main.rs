@@ -185,6 +185,17 @@ fn play(path: &Path, seconds: u32) -> ExitCode {
     }
     let elapsed = started.elapsed().as_secs_f32();
     let position = engine.position().as_secs_f64();
+    let underruns: Vec<Value> = engine
+        .underrun_report()
+        .iter()
+        .map(|record| {
+            json!({
+                "position_seconds": record.position_seconds,
+                "frames": record.frames,
+                "queued": record.queued,
+            })
+        })
+        .collect();
     let value = json!({
         "path": path.to_string_lossy(),
         "state": engine.state().label(),
@@ -192,6 +203,7 @@ fn play(path: &Path, seconds: u32) -> ExitCode {
         "position_seconds": position,
         "elapsed_seconds": elapsed,
         "underruns": engine.underruns(),
+        "underrun_report": underruns,
         "device_rate": engine.device_rate(),
         "file_rate": engine.file_rate(),
         "device_samples": engine.output_samples(),

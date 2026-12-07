@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-use crate::audio::analysis::{AnalysisFrame, Analyzer};
+use crate::audio::analysis::{waveform_peaks, AnalysisFrame, Analyzer, WAVE_COLUMNS};
 use crate::audio::decode::{Decoder, TrackInfo};
 use crate::audio::resample::Resampler;
 use crate::state::PlayerState;
@@ -21,14 +21,55 @@ use crate::state::PlayerState;
 /// Буфер моно-сэмплов.
 type Ring = Arc<Mutex<VecDeque<f32>>>;
 
-/// Предел буфера: две секунды звука.
-const RING_LIMIT: usize = 96_000;
+/// Запас звука впереди, с: столько звука держим в буфере вывода.
+///
+/// Запас нужен, чтобы устройство ни разу не осталось без данных. Декодер
+/// работает отдельно от потока вывода, и любая задержка планировщика видна
+/// как щелчок: двух секунд хватает, чтобы пережить и подгрузку, и смену трека.
+pub const BUFFER_SECONDS: f32 = 2.0;
 
-/// Запас сэмплов в буфере: около секунды вперёд.
-const TARGET_BUFFER: usize = 48_000;
+/// Предел буфера вывода, с: больше звука не держим.
+pub const BUFFER_LIMIT_SECONDS: f32 = 4.0;
 
 /// Размер буфера вывода, кадров: около 43 мс при 48 кГц.
 const OUTPUT_BUFFER_FRAMES: u32 = 2048;
+
+/// Частота публикации кадров анализа, Гц.
+///
+/// Кадр публикуется по часам, а не по темпу декодирования: визуализация идёт
+/// ровно, даже когда декодер отстаёт или спит.
+pub const ANALYSIS_FPS: f32 = 30.0;
+
+/// Окно анализа, сэмплов: сколько звука видно в визуализации.
+pub const ANALYSIS_WINDOW: usize = 8_192;
+
+/// Предел очереди анализа, сэмплов: больше не храним.
+const ANALYSIS_TAP_LIMIT: usize = 16_384;
+
+/// Как часто поток декодирования проверяет запас буфера, мс.
+const DECODE_POLL_MS: u64 = 20;
+
+/// Сколько ждём наполнения буфера перед стартом потока вывода, мс.
+const PREFILL_TIMEOUT_MS: u64 = 2_000;
+
+/// Запас сэмплов для частоты файла.
+fn buffer_samples(rate: u32, seconds: f32) -> usize {
+    (rate as f32 * seconds).max(1.0) as usize
+}
+
+/// Потеря данных: когда и насколько устройству не хватило звука.
+///
+/// Диагностика отвечает на вопрос «где именно пропало»: позиция — это момент
+/// в файле, на котором устройство осталось без данных.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underrun {
+    /// Позиция в файле, секунды.
+    pub position_seconds: f64,
+    /// Сколько кадров устройства получили тишину.
+    pub frames: u32,
+    /// Сколько сэмплов файла лежало в буфере в этот момент.
+    pub queued: usize,
+}
 
 /// Звуковой движок плеера.
 pub struct AudioEngine {
@@ -51,6 +92,8 @@ pub struct AudioEngine {
     consumed_frames: Arc<AtomicU64>,
     /// Сколько раз колбэку не хватило данных.
     underruns: Arc<AtomicU64>,
+    /// Журнал потерь: где и насколько пропало.
+    underrun_log: Arc<Mutex<Vec<Underrun>>>,
     /// Сколько сэмплов устройства выдано.
     output_samples: Arc<AtomicU64>,
     file_rate: Arc<AtomicU32>,
@@ -61,6 +104,8 @@ pub struct AudioEngine {
     frame: Arc<Mutex<AnalysisFrame>>,
     seek_request: Arc<Mutex<Option<Duration>>>,
     worker: Option<JoinHandle<()>>,
+    /// Поток анализа: публикует кадры по часам, независимо от декодера.
+    analysis_worker: Option<JoinHandle<()>>,
     stream: Option<cpal::Stream>,
     device_rate: u32,
     channels: u16,
@@ -91,6 +136,7 @@ impl AudioEngine {
             decoded_frames: Arc::new(AtomicU64::new(0)),
             consumed_frames: Arc::new(AtomicU64::new(0)),
             underruns: Arc::new(AtomicU64::new(0)),
+            underrun_log: Arc::new(Mutex::new(Vec::new())),
             output_samples: Arc::new(AtomicU64::new(0)),
             file_rate: Arc::new(AtomicU32::new(0)),
             ring: Arc::new(Mutex::new(VecDeque::new())),
@@ -99,6 +145,7 @@ impl AudioEngine {
             frame: Arc::new(Mutex::new(AnalysisFrame::default())),
             seek_request: Arc::new(Mutex::new(None)),
             worker: None,
+            analysis_worker: None,
             stream: None,
             device_rate: 48_000,
             channels: 2,
@@ -165,6 +212,16 @@ impl AudioEngine {
         self.underruns.load(Ordering::Relaxed)
     }
 
+    /// Журнал потерь: где именно пропало и насколько.
+    pub fn underrun_report(&self) -> Vec<Underrun> {
+        self.underrun_log.lock().map(|log| log.clone()).unwrap_or_default()
+    }
+
+    /// Дошёл ли файл до конца: воспроизведение можно продолжать.
+    pub fn finished(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+
     /// Сколько сэмплов устройства выдано за всё время.
     pub fn output_samples(&self) -> u64 {
         self.output_samples.load(Ordering::Relaxed)
@@ -200,12 +257,15 @@ impl AudioEngine {
         self.ended.store(false, Ordering::Relaxed);
         self.decoded_frames.store(0, Ordering::Relaxed);
         self.consumed_frames.store(0, Ordering::Relaxed);
+        self.underruns.store(0, Ordering::Relaxed);
         self.ring.lock().map(|mut r| r.clear()).ok();
         self.analysis_ring.lock().map(|mut r| r.clear()).ok();
         self.resampler.lock().map(|mut r| r.reset()).ok();
+        if let Ok(mut log) = self.underrun_log.lock() {
+            log.clear();
+        }
 
         let ring = Arc::clone(&self.ring);
-        let analysis_ring = Arc::clone(&self.analysis_ring);
         let playing = Arc::clone(&self.playing);
         let ended = Arc::clone(&self.ended);
         let stop_requested = Arc::clone(&self.stop_requested);
@@ -213,12 +273,10 @@ impl AudioEngine {
         let consumed_frames = Arc::clone(&self.consumed_frames);
         let seek_request = Arc::clone(&self.seek_request);
         let resampler = Arc::clone(&self.resampler);
-        let frame = Arc::clone(&self.frame);
         stop_requested.store(false, Ordering::Relaxed);
 
         let context = DecodeContext {
             ring,
-            analysis_ring,
             playing,
             ended,
             stop_requested,
@@ -226,7 +284,6 @@ impl AudioEngine {
             consumed_frames,
             seek_request,
             resampler,
-            frame,
             file_rate,
         };
 
@@ -236,13 +293,28 @@ impl AudioEngine {
             .map_err(|e| format!("поток декодирования не запущен: {e}"))?;
         self.worker = Some(worker);
 
+        // Анализ живёт в отдельном потоке: он не отстаёт от декодера и не
+        // занимает его. Кадры публикуются по часам — визуализация идёт ровно.
+        let analysis_context = AnalysisContext {
+            analysis_ring: Arc::clone(&self.analysis_ring),
+            stop_requested: Arc::clone(&self.stop_requested),
+            frame: Arc::clone(&self.frame),
+            rate: device_rate.max(1),
+        };
+        let analysis_worker = std::thread::Builder::new()
+            .name("satoria-analysis".to_string())
+            .spawn(move || analysis_context.run())
+            .map_err(|e| format!("поток анализа не запущен: {e}"))?;
+        self.analysis_worker = Some(analysis_worker);
+
         // Декодер должен наполнить буфер до старта потока вывода: иначе
         // звук начинается с тишины, а в начале трека слышен провал.
         self.playing.store(true, Ordering::Relaxed);
-        let deadline = std::time::Instant::now() + Duration::from_millis(500);
-        while std::time::Instant::now() < deadline {
+        let target = buffer_samples(file_rate, BUFFER_SECONDS);
+        let deadline = Instant::now() + Duration::from_millis(PREFILL_TIMEOUT_MS);
+        while Instant::now() < deadline {
             let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
-            if queued >= TARGET_BUFFER {
+            if queued >= target {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -297,6 +369,7 @@ impl AudioEngine {
 
         let state = Arc::new(OutputState {
             ring: Arc::clone(&self.ring),
+            analysis_ring: Arc::clone(&self.analysis_ring),
             resampler: Arc::clone(&self.resampler),
             playing: Arc::clone(&self.playing),
             ended: Arc::clone(&self.ended),
@@ -307,6 +380,7 @@ impl AudioEngine {
             device_rate,
             channels,
             underruns: Arc::clone(&self.underruns),
+            underrun_log: Arc::clone(&self.underrun_log),
             output_samples: Arc::clone(&self.output_samples),
         });
 
@@ -426,6 +500,10 @@ impl AudioEngine {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+        // Поток анализа — тоже: он спит между кадрами и должен проснуться и выйти.
+        if let Some(worker) = self.analysis_worker.take() {
+            let _ = worker.join();
+        }
         self.stream = None;
         self.state = PlayerState::Idle;
         self.info = None;
@@ -447,8 +525,6 @@ impl AudioEngine {
 struct DecodeContext {
     /// Кольцевой буфер сэмплов файла.
     ring: Ring,
-    /// Буфер для анализа сигнала.
-    analysis_ring: Ring,
     /// Играет ли сейчас плеер.
     playing: Arc<AtomicBool>,
     /// Файл закончился.
@@ -463,8 +539,6 @@ struct DecodeContext {
     seek_request: Arc<Mutex<Option<Duration>>>,
     /// Ресемплер: при перемотке его состояние сбрасывается.
     resampler: Arc<Mutex<Resampler>>,
-    /// Последний кадр анализа.
-    frame: Arc<Mutex<AnalysisFrame>>,
     /// Частота сэмплов файла.
     file_rate: u32,
 }
@@ -472,20 +546,21 @@ struct DecodeContext {
 impl DecodeContext {
     /// Читать файл, пока не попросят остановиться.
     fn run(self, mut decoder: Decoder) {
-        let mut analyzer = Analyzer::new(self.file_rate);
         let mut position = Duration::ZERO;
+        let target = buffer_samples(self.file_rate, BUFFER_SECONDS);
+        let limit = buffer_samples(self.file_rate, BUFFER_LIMIT_SECONDS);
         loop {
             if self.stop_requested.load(Ordering::Relaxed) {
                 break;
             }
             if let Ok(mut request) = self.seek_request.lock() {
-                if let Some(target) = request.take() {
-                    if decoder.seek(target).is_ok() {
-                        position = target;
+                if let Some(target_position) = request.take() {
+                    if decoder.seek(target_position).is_ok() {
+                        position = target_position;
                         self.ring.lock().map(|mut r| r.clear()).ok();
-                        self.analysis_ring.lock().map(|mut r| r.clear()).ok();
                         self.resampler.lock().map(|mut r| r.reset()).ok();
-                        let target_frames = (target.as_secs_f64() * self.file_rate as f64) as u64;
+                        let target_frames =
+                            (target_position.as_secs_f64() * self.file_rate as f64) as u64;
                         self.decoded_frames.store(target_frames, Ordering::Relaxed);
                         self.consumed_frames.store(target_frames, Ordering::Relaxed);
                     }
@@ -501,10 +576,10 @@ impl DecodeContext {
                     // в буфере, и только потом останавливаем воспроизведение —
                     // иначе конец трека пропадает.
                     self.ended.store(true, Ordering::Relaxed);
-                    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                    let deadline = Instant::now() + Duration::from_secs(2);
                     loop {
                         let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
-                        if queued == 0 || std::time::Instant::now() > deadline {
+                        if queued == 0 || Instant::now() > deadline {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(20));
@@ -521,42 +596,87 @@ impl DecodeContext {
                     );
                     if let Ok(mut ring) = self.ring.lock() {
                         ring.extend(samples.iter().copied());
-                        while ring.len() > RING_LIMIT {
+                        while ring.len() > limit {
                             ring.pop_front();
                         }
                     }
-                    // Декодер не должен обгонять воспроизведение: иначе буфер
-                    // переполняется, лишние сэмплы выбрасываются, и позиция
-                    // плеера уезжает вперёд. Пока в буфере запас меньше цели,
-                    // декодер читает быстрее; дальше ждёт столько, сколько
-                    // будет играть этот кусок.
-                    let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
-                    if queued >= TARGET_BUFFER {
-                        let chunk = samples.len() as f64 / self.file_rate as f64;
-                        std::thread::sleep(Duration::from_secs_f64(chunk.min(0.25)));
-                    }
-                    if let Ok(mut analysis) = self.analysis_ring.lock() {
-                        analysis.extend(samples.iter().copied());
-                        while analysis.len() > 16_384 {
-                            analysis.pop_front();
+                    // Декодер не должен обгонять воспроизведение: пока запас
+                    // меньше цели, он читает быстро; дальше ждёт, пока
+                    // устройство съест лишнее. Ждать надо именно освобождения
+                    // буфера, а не «столько-то секунд»: иначе любой простой
+                    // планировщика съедает запас и звук рвётся.
+                    loop {
+                        if self.stop_requested.load(Ordering::Relaxed) {
+                            break;
                         }
-                    }
-                    let chunk: Vec<f32> = self
-                        .analysis_ring
-                        .lock()
-                        .map(|mut a| a.drain(..).collect())
-                        .unwrap_or_default();
-                    if !chunk.is_empty() {
-                        let analyzed = analyzer.analyze(&chunk);
-                        if let Ok(mut slot) = self.frame.lock() {
-                            *slot = analyzed;
+                        let queued = self.ring.lock().map(|ring| ring.len()).unwrap_or(0);
+                        if queued < target {
+                            break;
                         }
+                        std::thread::sleep(Duration::from_millis(DECODE_POLL_MS));
                     }
                 }
                 Err(_) => {
                     self.playing.store(false, Ordering::Relaxed);
                     break;
                 }
+            }
+        }
+    }
+}
+
+/// Поток анализа: считает кадры визуализации по часам.
+///
+/// Отдельный поток: анализ (FFT и автокорреляция темпа) не должен задерживать
+/// декодирование — иначе буфер вывода пустеет и звук рвётся. Кадры публикуются
+/// с постоянной частотой, поэтому визуализация не замирает и не дёргается.
+struct AnalysisContext {
+    /// Очередь сэмплов, ушедших в устройство.
+    analysis_ring: Ring,
+    /// Остановить поток анализа.
+    stop_requested: Arc<AtomicBool>,
+    /// Последний кадр анализа.
+    frame: Arc<Mutex<AnalysisFrame>>,
+    /// Частота сэмплов, которые приходят в очередь.
+    rate: u32,
+}
+
+impl AnalysisContext {
+    /// Считать кадры, пока не попросят остановиться.
+    fn run(self) {
+        let mut analyzer = Analyzer::new(self.rate);
+        // Окно — это то, что видно в визуализации: последние звуки сигнала.
+        let mut window: Vec<f32> = Vec::with_capacity(ANALYSIS_WINDOW);
+        let interval = Duration::from_secs_f32(1.0 / ANALYSIS_FPS);
+        let mut next = Instant::now();
+        loop {
+            if self.stop_requested.load(Ordering::Relaxed) {
+                break;
+            }
+            let chunk: Vec<f32> = match self.analysis_ring.lock() {
+                Ok(mut ring) => ring.drain(..).collect(),
+                Err(_) => Vec::new(),
+            };
+            if !chunk.is_empty() {
+                window.extend_from_slice(&chunk);
+                if window.len() > ANALYSIS_WINDOW {
+                    let excess = window.len() - ANALYSIS_WINDOW;
+                    window.drain(..excess);
+                }
+                // Спектр и темп считаются по новым сэмплам (каждый сэмпл —
+                // один раз), а форма волны — по окну: так она не дрожит.
+                let mut analyzed = analyzer.analyze(&chunk);
+                analyzed.waveform = waveform_peaks(&window, WAVE_COLUMNS);
+                if let Ok(mut slot) = self.frame.lock() {
+                    *slot = analyzed;
+                }
+            }
+            next += interval;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            } else {
+                next = now;
             }
         }
     }
@@ -569,6 +689,8 @@ impl DecodeContext {
 struct OutputState {
     /// Кольцевой буфер сэмплов файла.
     ring: Ring,
+    /// Очередь для анализа: то, что ушло в устройство.
+    analysis_ring: Ring,
     /// Ресемплер: частота файла → частота устройства.
     resampler: Arc<Mutex<Resampler>>,
     /// Играет ли сейчас плеер.
@@ -589,6 +711,8 @@ struct OutputState {
     channels: u16,
     /// Сколько раз колбэку не хватило данных: это «хруст и тишина».
     underruns: Arc<AtomicU64>,
+    /// Журнал потерь: где и насколько пропало.
+    underrun_log: Arc<Mutex<Vec<Underrun>>>,
     /// Сколько сэмплов устройства выдано: по ним виден реальный темп колбэка.
     output_samples: Arc<AtomicU64>,
 }
@@ -654,7 +778,9 @@ fn fill_output(data: &mut [f32], state: &OutputState) {
     // декодер его наполняет.
     let needed = resampler.missing(frames);
     let mut taken = 0usize;
+    let mut queued = 0usize;
     if let Ok(mut ring) = state.ring.lock() {
+        queued = ring.len();
         while taken < needed {
             match ring.pop_front() {
                 Some(sample) => {
@@ -671,20 +797,44 @@ fn fill_output(data: &mut [f32], state: &OutputState) {
     state
         .output_samples
         .fetch_add(frames as u64, Ordering::Relaxed);
+    // Звук, который ушёл в устройство, идёт и в анализ: визуализация
+    // показывает именно то, что слышно, а не то, что декодер успел прочитать.
+    let mut captured: Vec<f32> = Vec::with_capacity(frames);
+    let mut silent = 0u32;
     for frame in 0..frames {
         let value = match resampler.next() {
             Some(value) => value,
             None => {
                 // Данных не хватает — тишина, а не мусор. После конца файла
                 // тишина — это конец трека, а не потеря данных.
-                if !state.ended.load(Ordering::Relaxed) {
-                    state.underruns.fetch_add(1, Ordering::Relaxed);
-                }
+                silent += 1;
                 0.0
             }
-        } * volume;
+        };
+        captured.push(value);
+        let value = value * volume;
         for channel in 0..channels {
             data[frame * channels + channel] = value;
+        }
+    }
+    if silent > 0 && !state.ended.load(Ordering::Relaxed) {
+        state.underruns.fetch_add(silent as u64, Ordering::Relaxed);
+        let rate = state.file_rate.load(Ordering::Relaxed).max(1) as f64;
+        let position = state.consumed_frames.load(Ordering::Relaxed) as f64 / rate;
+        if let Ok(mut log) = state.underrun_log.lock() {
+            log.push(Underrun {
+                position_seconds: position,
+                frames: silent,
+                queued,
+            });
+        }
+    }
+    if !captured.is_empty() {
+        if let Ok(mut tap) = state.analysis_ring.lock() {
+            tap.extend(captured);
+            while tap.len() > ANALYSIS_TAP_LIMIT {
+                tap.pop_front();
+            }
         }
     }
 }
@@ -742,7 +892,6 @@ mod tests {
         let mut decoder = Decoder::open(&fixture).expect("фикстура должна открываться");
         let context = DecodeContext {
             ring: Arc::new(Mutex::new(VecDeque::new())),
-            analysis_ring: Arc::new(Mutex::new(VecDeque::new())),
             playing: Arc::new(AtomicBool::new(true)),
             ended: Arc::new(AtomicBool::new(false)),
             stop_requested: Arc::new(AtomicBool::new(false)),
@@ -750,7 +899,6 @@ mod tests {
             consumed_frames: Arc::new(AtomicU64::new(0)),
             seek_request: Arc::new(Mutex::new(None)),
             resampler: Arc::new(Mutex::new(Resampler::new())),
-            frame: Arc::new(Mutex::new(AnalysisFrame::default())),
             file_rate: 44_100,
         };
         let stop_requested = Arc::clone(&context.stop_requested);
@@ -761,5 +909,68 @@ mod tests {
         handle
             .join()
             .expect("поток декодирования должен завершиться");
+    }
+
+    #[test]
+    fn analysis_thread_publishes_frames_on_its_own_clock() {
+        // Кадры анализа публикуются по часам, а не по темпу декодирования:
+        // поток сэмплов может молчать, а визуализация всё равно обновляется.
+        let analysis_ring: Ring = Arc::new(Mutex::new(VecDeque::new()));
+        let frame = Arc::new(Mutex::new(AnalysisFrame::default()));
+        let stop_requested = Arc::new(AtomicBool::new(false));
+        let context = AnalysisContext {
+            analysis_ring: Arc::clone(&analysis_ring),
+            stop_requested: Arc::clone(&stop_requested),
+            frame: Arc::clone(&frame),
+            rate: 48_000,
+        };
+        let handle = std::thread::spawn(move || context.run());
+        // Кладём сигнал в очередь и ждём кадра.
+        let samples: Vec<f32> = (0..48_000)
+            .map(|index| (index as f32 * 0.05).sin() * 0.5)
+            .collect();
+        analysis_ring
+            .lock()
+            .expect("очередь заблокирована")
+            .extend(samples);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut published = false;
+        while std::time::Instant::now() < deadline {
+            if frame.lock().expect("кадр заблокирован").energy > 0.0 {
+                published = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop_requested.store(true, Ordering::Relaxed);
+        handle.join().expect("поток анализа должен завершиться");
+        assert!(published, "кадр анализа должен быть опубликован");
+    }
+
+    #[test]
+    fn analysis_thread_stops_on_request() {
+        // Поток анализа спит между кадрами: он должен проснуться и выйти.
+        let context = AnalysisContext {
+            analysis_ring: Arc::new(Mutex::new(VecDeque::new())),
+            stop_requested: Arc::new(AtomicBool::new(false)),
+            frame: Arc::new(Mutex::new(AnalysisFrame::default())),
+            rate: 48_000,
+        };
+        let stop_requested = Arc::clone(&context.stop_requested);
+        let handle = std::thread::spawn(move || context.run());
+        std::thread::sleep(Duration::from_millis(120));
+        stop_requested.store(true, Ordering::Relaxed);
+        handle
+            .join()
+            .expect("поток анализа должен завершиться");
+    }
+
+    #[test]
+    fn buffer_holds_two_seconds_of_sound() {
+        // Запас в буфере — две секунды: столько нужно, чтобы устройство ни
+        // разу не осталось без данных.
+        assert_eq!(buffer_samples(44_100, BUFFER_SECONDS), 88_200);
+        assert_eq!(buffer_samples(48_000, BUFFER_SECONDS), 96_000);
+        assert!(buffer_samples(44_100, BUFFER_LIMIT_SECONDS) > buffer_samples(44_100, BUFFER_SECONDS));
     }
 }
