@@ -628,22 +628,32 @@ impl SatoriaApp {
             return;
         }
 
-        let title_rect = Rect::from_min_size(
-            Pos2::new(back_rect.left(), back_rect.bottom() + 2.0),
-            Vec2::new(back_rect.width(), 30.0),
-        );
         let subtitle = if artist.is_empty() {
             format!("{} {}", tracks.len(), plural_tracks(tracks.len()))
         } else {
             format!("{artist} · {} {}", tracks.len(), plural_tracks(tracks.len()))
         };
         let title_text = format!("{name} · {subtitle}");
-        let clipped = ui.painter().with_clip_rect(title_rect);
+        // Заголовок занимает место в потоке: раньше он рисовался краской в
+        // фиксированной позиции, и первый трек альбома наезжал на него.
+        let (title_rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+        let title_font = FontId { size: 12.0, family: FontFamily::Proportional };
+        let painter = ui.painter();
+        // Длинное название обрезается по ширине панели, а не лезет под вкладки.
+        let shown = fit_text(
+            painter,
+            &title_text,
+            title_font.clone(),
+            palette.text_muted,
+            title_rect.width(),
+        );
+        let clipped = painter.with_clip_rect(title_rect);
         clipped.text(
             title_rect.left_top(),
             egui::Align2::LEFT_TOP,
-            title_text,
-            FontId { size: 12.0, family: FontFamily::Proportional },
+            shown,
+            title_font,
             palette.text_muted,
         );
 
