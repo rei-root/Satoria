@@ -30,7 +30,10 @@ for file in "$SVG_DIR"/*.svg; do
             source="$TMP_DIR/$name.svg"
             ;;
     esac
-    magick -background none "$source" -resize "$size" "$PNG_DIR/$name.png"
+    # Повёрнутые эллипсы превращаются в пути: иначе ImageMagick их не рисует
+    # (см. bin/normalize-svg.py).
+    python3 "$ROOT/bin/normalize-svg.py" "$source" "$TMP_DIR/$name.norm.svg"
+    magick -background none "$TMP_DIR/$name.norm.svg" -resize "$size" "$PNG_DIR/$name.png"
 done
 
 echo "иконки пересобраны: $PNG_DIR"

@@ -883,17 +883,18 @@ impl SatoriaApp {
                 );
             }
             None => {
-                // В мини-версии ноты лежит в углу плитки — рисуем только сам
-                // глиф, по центру ячейки, цветом акцента.
+                // Заглушка-миниатюра: рисуется сама нота, без обрезки.
+                // Область UV взята с запасом под обводку глифа, поэтому нота
+                // видна целиком и пропорции не искажены.
                 self.icons.draw_region(
                     painter,
                     rect.center(),
-                    Vec2::new(rect.width() * 0.54, rect.width() * 0.76),
+                    Vec2::new(rect.width() * 0.54, rect.width() * 0.647),
                     Icon::NoCover,
                     self.palette.accent,
                     egui::Rect::from_min_max(
-                        egui::Pos2::new(0.27, 0.25),
-                        egui::Pos2::new(0.67, 0.79),
+                        egui::Pos2::new(0.231, 0.219),
+                        egui::Pos2::new(0.734, 0.822),
                     ),
                 );
             }
