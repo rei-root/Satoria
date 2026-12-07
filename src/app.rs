@@ -52,6 +52,31 @@ pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Ширина полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 
+/// Спокойный множитель скорости, когда темп определить не удалось.
+///
+/// Трек без явного темпа (эмбиент) должен выглядеть спокойно: фон движется
+/// тише, чем у ритмичного трека.
+pub const CALM_TEMPO_FACTOR: f32 = 0.72;
+
+/// Множитель скорости визуала по темпу и энергии музыки.
+///
+/// `playing` — идёт ли воспроизведение: в простое фон идёт обычной
+/// скоростью. `bpm` — оценка темпа (0 — темп не определён), `energy` —
+/// энергия музыки 0..1, `speed` — скорость воспроизведения.
+pub fn tempo_speed(bpm: f32, energy: f32, speed: f32, playing: bool) -> f32 {
+    if !playing {
+        return 1.0;
+    }
+    let base = if bpm > 0.0 {
+        crate::audio::analysis::TempoTracker::tempo_factor(bpm)
+    } else {
+        // Темпа нет — движение спокойное, но живое: энергия музыки его
+        // немного поднимает.
+        CALM_TEMPO_FACTOR + energy.clamp(0.0, 1.0) * 0.28
+    };
+    (base * speed).clamp(0.4, 2.2)
+}
+
 /// Что показано в панели библиотеки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryView {
@@ -146,8 +171,6 @@ pub struct SatoriaApp {
     /// Фаза и сглаженный темп живут в часах анимации: темп меняет только
     /// скорость движения, но не сдвигает картинку.
     motion: Clock,
-    /// Время декоративной анимации: стоит, когда движение уменьшено.
-    motion_time: f32,
     /// Сглаженный кадр анализа: визуализация идёт без ступенек.
     viz_frame: AnalysisFrame,
     /// Фоновые слои окна.
@@ -207,7 +230,6 @@ impl SatoriaApp {
             fullscreen: false,
             last_save: Instant::now(),
             motion: Clock::default(),
-            motion_time: 0.0,
             viz_frame: AnalysisFrame::default(),
             backdrop: Backdrop::new(0x5A70_5678),
         }
@@ -314,14 +336,19 @@ impl SatoriaApp {
     /// Множитель скорости визуала.
     ///
     /// Темп берётся из оценки по сигналу, а скорость воспроизведения его
-    /// умножает: на ускоренном треке ритм слышно быстрее.
+    /// умножает: на ускоренном треке ритм слышно быстрее. Темпа нет — движение
+    /// спокойное: для эмбиента это и нужно.
     fn tempo_factor(&self) -> f32 {
         if !self.settings.tempo_reactive {
             return 1.0;
         }
-        let bpm = self.engine.analysis().tempo_bpm;
-        let base = crate::audio::analysis::TempoTracker::tempo_factor(bpm);
-        (base * self.engine.speed()).clamp(0.5, 2.5)
+        let frame = self.engine.analysis();
+        tempo_speed(
+            frame.tempo_bpm,
+            frame.energy,
+            self.engine.speed(),
+            self.engine.state() == PlayerState::Playing,
+        )
     }
 
     /// Фаза анимации: монотонное время от запуска.
@@ -414,7 +441,8 @@ impl SatoriaApp {
         render::hud_grid(painter, rect, &self.palette, 56.0);
         render::hud_contours(painter, rect, &self.palette, self.phase());
         let playing = self.engine.state() == PlayerState::Playing;
-        self.backdrop.draw(painter, rect, &self.palette, playing);
+        let energy = self.engine.analysis().energy;
+        self.backdrop.draw(painter, rect, &self.palette, playing, energy);
         if !self.reduce_motion {
             self.particles.draw(painter, self.palette.accent, self.palette.accent_secondary);
         }
@@ -2205,8 +2233,11 @@ impl eframe::App for SatoriaApp {
             .clamp(0.0, motion::MAX_FRAME_STEP);
         self.last_frame = now;
         // Темп меняет только скорость анимации, и меняется плавно: иначе
-        // смена оценки темпа дёргала бы картинку.
-        self.motion.advance(dt, self.tempo_factor());
+        // смена оценки темпа дёргала бы картинку. При уменьшенной анимации
+        // часы стоят: картинка замирает целиком.
+        if !self.reduce_motion {
+            self.motion.advance(dt, self.tempo_factor());
+        }
         self.update_quality(dt);
         self.handle_hotkeys(ui.ctx());
 
@@ -2216,10 +2247,6 @@ impl eframe::App for SatoriaApp {
         let viz_alpha = 1.0 - (-dt / VIZ_SMOOTHING).exp();
         self.viz_frame = self.viz_frame.lerp(&current, viz_alpha);
 
-        // Время декоративной анимации: при уменьшенной анимации оно стоит.
-        if !self.reduce_motion {
-            self.motion_time = self.elapsed();
-        }
         // Декоративный слой: плотность зависит от площади окна и качества.
         if !self.reduce_motion {
             let rect = self.last_rect;
@@ -2227,11 +2254,14 @@ impl eframe::App for SatoriaApp {
             // Плотность частиц по спецификации: 40–80 на большом экране.
             let capacity = (area / crate::particles::AREA_PER_PARTICLE
                 * self.quality.particle_factor())
-            .clamp(12.0, 90.0) as usize;
+                .clamp(12.0, 90.0) as usize;
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
-            self.particles.update(self.motion_time, rect, energy, self.motion.tempo);
-            self.backdrop.update(self.motion_time, rect);
+            // Фаза анимации идёт в темпе трека: слои фона движутся в ритме
+            // музыки, и темп меняет их скорость сразу, без рывка.
+            let phase = self.motion.phase;
+            self.particles.update(phase, rect, energy);
+            self.backdrop.update(phase, rect);
         }
 
         if let Some(path) = self.pending_file.take() {
@@ -2759,6 +2789,23 @@ mod tests {
         let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
         let clipped = row_painter(&painter, inside);
         assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn tempo_speed_is_calm_without_tempo_and_fast_with_it() {
+        // Эмбиент без явного темпа — спокойное движение.
+        let calm = tempo_speed(0.0, 0.2, 1.0, true);
+        assert!(calm < 0.85, "трек без темпа должен идти спокойно: {calm}");
+        assert!(calm > 0.6, "спокойное движение всё же живое: {calm}");
+        // Ритмичный трек — заметно быстрее.
+        let fast = tempo_speed(180.0, 0.8, 1.0, true);
+        assert!(fast > 1.5, "быстрый темп должен ускорять: {fast}");
+        assert!(
+            fast / calm > 2.0,
+            "разница должна быть ощутимой: {fast} против {calm}"
+        );
+        // В простое фон идёт обычной скоростью.
+        assert!((tempo_speed(180.0, 0.8, 1.0, false) - 1.0).abs() < 1e-6);
     }
 
     #[test]

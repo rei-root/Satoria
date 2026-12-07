@@ -152,18 +152,18 @@ impl Particles {
         self.items.is_empty()
     }
 
-    fn spawn(&mut self, rect: Rect, energy: f32, tempo: f32, time: f32) -> Particle {
+    fn spawn(&mut self, rect: Rect, energy: f32, time: f32) -> Particle {
         let pos = Pos2::new(
             self.rng.range(rect.left(), rect.right()),
             self.rng.range(rect.top(), rect.bottom()),
         );
         let angle = self.rng.range(0.0, std::f32::consts::TAU);
-        // Темп трека ускоряет частицы: быстрый трек — быстрое движение.
-        // Энергия музыки тоже ускоряет: слой оживает вместе с звуком.
+        // Темп трека в скорость частицы не входит: скорость задаёт фаза
+        // анимации, а она идёт в темпе музыки. Так темп меняет скорость
+        // сразу у всех частиц, а не только у тех, что появились сейчас.
+        // Энергия музыки ускоряет: слой оживает вместе со звуком.
         let energy_factor = 1.0 + energy * 0.25;
-        let speed = self.rng.range(PARTICLE_SPEED.0, PARTICLE_SPEED.1)
-            * tempo.clamp(0.5, 2.0)
-            * energy_factor;
+        let speed = self.rng.range(PARTICLE_SPEED.0, PARTICLE_SPEED.1) * energy_factor;
         let life = self.rng.range(3.0, 9.0);
         // Лёгкий подъём: частицы медленно всплывают, как в спецификации.
         let drift = 1.0;
@@ -183,17 +183,21 @@ impl Particles {
 
     /// Пересчитать частицы на момент `time`.
     ///
+    /// `time` — фаза анимации: она копится со скоростью, заданной темпом
+    /// трека, поэтому частицы движутся в ритме музыки, и смена темпа
+    /// меняет скорость сразу, без рывка.
+    ///
     /// `energy` — энергия музыки в диапазоне 0..1. Позиция частицы — функция
     /// времени с момента появления, поэтому пропущенный кадр не сдвигает
     /// картинку: частица оказывается там, где была бы и при нормальном
     /// темпе кадров.
-    pub fn update(&mut self, time: f32, rect: Rect, energy: f32, tempo: f32) {
+    pub fn update(&mut self, time: f32, rect: Rect, energy: f32) {
         let dt = (time - self.time).max(0.0);
         self.time = time;
         let target = self.capacity;
         // Слой держит запас частиц: лишние гаснут, а не исчезают разом.
         while self.items.len() < target {
-            let mut particle = self.spawn(rect, energy, tempo, time);
+            let mut particle = self.spawn(rect, energy, time);
             particle.presence = 0.0;
             self.items.push(particle);
         }
@@ -270,8 +274,8 @@ mod tests {
         let mut b = Particles::new(42);
         a.set_capacity(20);
         b.set_capacity(20);
-        a.update(0.016, rect(), 0.5, 1.0);
-        b.update(0.016, rect(), 0.5, 1.0);
+        a.update(0.016, rect(), 0.5);
+        b.update(0.016, rect(), 0.5);
         let pa: Vec<(Pos2, f32)> = a.items.iter().map(|p| (p.pos, p.life)).collect();
         let pb: Vec<(Pos2, f32)> = b.items.iter().map(|p| (p.pos, p.life)).collect();
         assert_eq!(pa, pb);
@@ -282,7 +286,7 @@ mod tests {
         let mut particles = Particles::new(7);
         particles.set_capacity(30);
         for _ in 0..20 {
-            particles.update(0.016, rect(), 0.2, 1.0);
+            particles.update(0.016, rect(), 0.2);
         }
         assert!(particles.len() <= 30, "частиц {}", particles.len());
         assert!(particles.len() > 0);
@@ -293,7 +297,7 @@ mod tests {
         let mut particles = Particles::new(3);
         particles.set_capacity(40);
         for step in 0..200 {
-            particles.update(step as f32 * 0.05, rect(), 0.9, 1.0);
+            particles.update(step as f32 * 0.05, rect(), 0.9);
         }
         for particle in &particles.items {
             assert!(particle.pos.x >= rect().left() - 0.5 && particle.pos.x <= rect().right() + 0.5);
@@ -307,8 +311,8 @@ mod tests {
         let mut loud = Particles::new(11);
         calm.set_capacity(24);
         loud.set_capacity(24);
-        calm.update(0.05, rect(), 0.0, 1.0);
-        loud.update(0.05, rect(), 1.0, 1.0);
+        calm.update(0.05, rect(), 0.0);
+        loud.update(0.05, rect(), 1.0);
         let calm_speed: f32 = calm.items.iter().map(|p| p.vel.length()).sum();
         let loud_speed: f32 = loud.items.iter().map(|p| p.vel.length()).sum();
         assert!(loud_speed > calm_speed, "calm={calm_speed} loud={loud_speed}");
@@ -322,14 +326,44 @@ mod tests {
         let mut skipped = Particles::new(5);
         smooth.set_capacity(16);
         skipped.set_capacity(16);
-        smooth.update(0.0, rect(), 0.5, 1.0);
-        skipped.update(0.0, rect(), 0.5, 1.0);
-        smooth.update(1.0, rect(), 0.5, 1.0);
-        skipped.update(0.5, rect(), 0.5, 1.0);
-        skipped.update(1.0, rect(), 0.5, 1.0);
+        smooth.update(0.0, rect(), 0.5);
+        skipped.update(0.0, rect(), 0.5);
+        smooth.update(1.0, rect(), 0.5);
+        skipped.update(0.5, rect(), 0.5);
+        skipped.update(1.0, rect(), 0.5);
         let smooth_pos: Vec<Pos2> = smooth.items.iter().map(|p| p.pos).collect();
         let skipped_pos: Vec<Pos2> = skipped.items.iter().map(|p| p.pos).collect();
         assert_eq!(smooth_pos, skipped_pos);
+    }
+
+    #[test]
+    fn tempo_phase_makes_particles_move_at_the_music_speed() {
+        // Фаза анимации идёт в темпе музыки: за одну фазу частица проходит
+        // тем больше, чем быстрее темп. Поэтому темп меняет скорость сразу
+        // у всех частиц, а не только у новых.
+        let mut fast = Particles::new(21);
+        let mut slow = Particles::new(21);
+        fast.set_capacity(8);
+        slow.set_capacity(8);
+        fast.update(0.0, rect(), 0.5);
+        slow.update(0.0, rect(), 0.5);
+        // Фаза быстрого трека идёт в полтора раза быстрее.
+        fast.update(1.5, rect(), 0.5);
+        slow.update(1.0, rect(), 0.5);
+        let fast_travel: f32 = fast
+            .items
+            .iter()
+            .map(|p| (p.pos - p.origin).length())
+            .sum();
+        let slow_travel: f32 = slow
+            .items
+            .iter()
+            .map(|p| (p.pos - p.origin).length())
+            .sum();
+        assert!(
+            fast_travel > slow_travel * 1.4,
+            "быстрый темп должен двигать частицы быстрее: {fast_travel} против {slow_travel}"
+        );
     }
 
     #[test]
@@ -361,8 +395,8 @@ mod tests {
         // гаснут, а не исчезают за один кадр.
         let mut particles = Particles::new(17);
         particles.set_capacity(40);
-        particles.update(0.0, rect(), 0.3, 1.0);
-        particles.update(0.5, rect(), 0.3, 1.0);
+        particles.update(0.0, rect(), 0.3);
+        particles.update(0.5, rect(), 0.3);
         let bright = particles
             .items
             .iter()
@@ -370,7 +404,7 @@ mod tests {
             .count();
         assert!(bright > 0, "частицы должны проявляться");
         particles.set_capacity(4);
-        particles.update(0.6, rect(), 0.3, 1.0);
+        particles.update(0.6, rect(), 0.3);
         let visible = particles
             .items
             .iter()
@@ -387,7 +421,7 @@ mod tests {
         let mut particles = Particles::new(19);
         particles.set_capacity(8);
         for step in 0..40 {
-            particles.update(step as f32 * 0.05, rect(), 0.3, 1.0);
+            particles.update(step as f32 * 0.05, rect(), 0.3);
         }
         let bright = particles
             .items

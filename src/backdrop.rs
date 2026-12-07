@@ -283,6 +283,10 @@ impl Backdrop {
 
     /// Пересчитать слои на момент `time`.
     ///
+    /// `time` — фаза анимации: она идёт со скоростью, заданной темпом
+    /// трека, поэтому фоновые слои движутся в ритме музыки, и смена темпа
+    /// меняет их скорость сразу, а не только у новых элементов.
+    ///
     /// Позиции выводятся из времени, поэтому пропущенный кадр не сдвигает
     /// фоновую графику.
     pub fn update(&mut self, time: f32, rect: Rect) {
@@ -298,15 +302,21 @@ impl Backdrop {
     ///
     /// `playing` — идёт ли воспроизведение: на паузе фон тише, в простое
     /// остаются только редкие символы и слабые частицы.
-    pub fn draw(&self, painter: &Painter, rect: Rect, palette: &Palette, playing: bool) {
+    ///
+    /// `energy` — энергия музыки 0..1: ею поднимается яркость слоёв, чтобы
+    /// фон дышал вместе со звуком, но оставался вполсилы.
+    pub fn draw(&self, painter: &Painter, rect: Rect, palette: &Palette, playing: bool, energy: f32) {
         let quiet = if playing { 1.0 } else { 0.6 };
+        // Энергия поднимает яркость слоёв: громкий трек — фон заметнее.
+        let gain = 0.7 + energy.clamp(0.0, 1.0) * 0.6;
         // Пятна: слабый атмосферный слой под всем остальным.
         for blob in &self.blobs {
             let color = palette.accent_secondary.lerp_to_gamma(palette.accent, blob.accent_mix);
             let intensity = blob.intensity(self.time) * quiet;
             let center = blob.position(self.time, rect);
             for (index, factor) in [1.0f32, 0.72, 0.46].iter().enumerate() {
-                let alpha = (0.020 * intensity * (1.0 - index as f32 * 0.25) * 255.0) as u8;
+                let alpha =
+                    (0.020 * intensity * gain * (1.0 - index as f32 * 0.25) * 255.0) as u8;
                 painter.circle_filled(
                     center,
                     blob.radius * factor,
@@ -315,7 +325,7 @@ impl Backdrop {
             }        }
         // Световые штрихи: редкие, мягко появляются и растворяются.
         for streak in &self.streaks {
-            let alpha = streak.alpha(self.time) * quiet;
+            let alpha = streak.alpha(self.time) * quiet * gain;
             if alpha <= 0.01 {
                 continue;
             }
@@ -338,7 +348,7 @@ impl Backdrop {
         }
         // Геометрические символы: тонкие контуры, часть розовая, часть лиловая.
         for symbol in &self.symbols {
-            let alpha = symbol.alpha(self.time) * quiet;
+            let alpha = symbol.alpha(self.time) * quiet * gain;
             if alpha <= 0.01 {
                 continue;
             }
