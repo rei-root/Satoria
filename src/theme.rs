@@ -1,0 +1,398 @@
+//! Палитра, темы и проверка контраста.
+//!
+//! Требования: R1 (тёмная база, точечный акцент), R8 (сменяемые темы),
+//! R9 (контраст текста не ниже 4.5:1, коррекция авто-акцента).
+
+use egui::Color32;
+
+/// Фон приложения — почти чёрный, всегда.
+pub const VOID_BLACK: Color32 = Color32::from_rgb(0x08, 0x09, 0x0D);
+/// Панели и поверхности.
+pub const DARK_GRAPHITE: Color32 = Color32::from_rgb(0x15, 0x15, 0x1D);
+/// Вторичные области и hover.
+pub const SOFT_CHARCOAL: Color32 = Color32::from_rgb(0x29, 0x26, 0x34);
+/// Главный акцент базовой темы.
+pub const NEON_PINK: Color32 = Color32::from_rgb(0xFF, 0x4F, 0xCB);
+/// Вторичный акцент базовой темы.
+pub const CYBER_VIOLET: Color32 = Color32::from_rgb(0xC7, 0x7D, 0xFF);
+/// Основной текст и иконки.
+pub const SOFT_WHITE: Color32 = Color32::from_rgb(0xF4, 0xF2, 0xFA);
+/// Метаданные и вспомогательный текст.
+pub const MUTED_GRAY: Color32 = Color32::from_rgb(0xA9, 0xA6, 0xB5);
+
+/// Минимальный контраст текста к фону (WCAG AA).
+pub const MIN_TEXT_CONTRAST: f32 = 4.5;
+/// Минимальный контраст графики (прогресс, контуры) к фону (WCAG 1.4.11).
+pub const MIN_GRAPHIC_CONTRAST: f32 = 3.0;
+
+/// Варианты фиксированных тем.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeKind {
+    /// Базовая чёрно-розовая.
+    Neon,
+    /// Синяя.
+    Blue,
+    /// Бирюзовая.
+    Teal,
+    /// Красная.
+    Crimson,
+}
+
+impl ThemeKind {
+    /// Все темы в порядке показа в переключателе.
+    pub const ALL: [ThemeKind; 4] = [
+        ThemeKind::Neon,
+        ThemeKind::Blue,
+        ThemeKind::Teal,
+        ThemeKind::Crimson,
+    ];
+
+    /// Название темы в интерфейсе.
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeKind::Neon => "Неон",
+            ThemeKind::Blue => "Синяя",
+            ThemeKind::Teal => "Бирюза",
+            ThemeKind::Crimson => "Красная",
+        }
+    }
+
+    /// Главный акцент темы.
+    pub fn accent(self) -> Color32 {
+        match self {
+            ThemeKind::Neon => NEON_PINK,
+            ThemeKind::Blue => Color32::from_rgb(0x4F, 0x9C, 0xFF),
+            ThemeKind::Teal => Color32::from_rgb(0x2E, 0xE6, 0xD6),
+            ThemeKind::Crimson => Color32::from_rgb(0xFF, 0x5A, 0x5F),
+        }
+    }
+
+    /// Вторичный акцент темы.
+    pub fn accent_secondary(self) -> Color32 {
+        match self {
+            ThemeKind::Neon => CYBER_VIOLET,
+            ThemeKind::Blue => Color32::from_rgb(0x7C, 0x4D, 0xFF),
+            ThemeKind::Teal => Color32::from_rgb(0x3A, 0x8B, 0xFF),
+            ThemeKind::Crimson => Color32::from_rgb(0xFF, 0x9A, 0x5A),
+        }
+    }
+}
+
+/// Палитра интерфейса: цвета, из которых собирается всё окно.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// Фон окна.
+    pub background: Color32,
+    /// Полупрозрачная панель.
+    pub surface: Color32,
+    /// Вторичная поверхность и hover.
+    pub surface_alt: Color32,
+    /// Тонкая граница панелей.
+    pub border: Color32,
+    /// Акцент: прогресс, активная кнопка, контур обложки.
+    pub accent: Color32,
+    /// Вторичный акцент: градиенты, декоративные элементы.
+    pub accent_secondary: Color32,
+    /// Основной текст.
+    pub text: Color32,
+    /// Метаданные и вспомогательный текст.
+    pub text_muted: Color32,
+    /// Тень под панелями.
+    pub shadow: Color32,
+}
+
+impl Palette {
+    /// Палитра фиксированной темы.
+    ///
+    /// Фон и текст не зависят от темы: тема меняет акценты, фон остаётся
+    /// тёмным, а контраст текста — не ниже 4.5:1.
+    pub fn for_theme(kind: ThemeKind) -> Self {
+        let accent = kind.accent();
+        let accent_secondary = kind.accent_secondary();
+        Self {
+            background: VOID_BLACK,
+            surface: Color32::from_rgba_unmultiplied(0x15, 0x15, 0x1D, 0xB4),
+            surface_alt: Color32::from_rgba_unmultiplied(0x29, 0x26, 0x34, 0xD9),
+            border: Color32::from_rgba_unmultiplied(0xF4, 0xF2, 0xFA, 0x1F),
+            accent,
+            accent_secondary,
+            text: SOFT_WHITE,
+            text_muted: MUTED_GRAY,
+            shadow: Color32::from_rgba_unmultiplied(0x00, 0x00, 0x00, 0x8C),
+        }
+    }
+}
+
+/// Относительная яркость цвета по WCAG.
+pub fn relative_luminance(color: Color32) -> f32 {
+    fn channel(value: u8) -> f32 {
+        let s = value as f32 / 255.0;
+        if s <= 0.039_28 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+/// Контраст двух цветов по WCAG: от 1.0 до 21.0.
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Смешивание цвета с белым или чёрным.
+fn mix(color: Color32, target: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(
+        lerp(color.r(), target.r()),
+        lerp(color.g(), target.g()),
+        lerp(color.b(), target.b()),
+    )
+}
+
+/// Поднять контраст `fg` к фону `bg` до `min`.
+///
+/// Если контраст уже достаточен — цвет не меняется. Иначе цвет сдвигается к
+/// белому (на тёмном фоне) или к чёрному (на светлом) до достижения порога.
+pub fn ensure_contrast(fg: Color32, bg: Color32, min: f32) -> Color32 {
+    if contrast_ratio(fg, bg) >= min {
+        return fg;
+    }
+    let target = if relative_luminance(bg) < 0.5 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let mut best = fg;
+    let mut best_ratio = contrast_ratio(fg, bg);
+    for step in 1..=100 {
+        let candidate = mix(fg, target, step as f32 / 100.0);
+        let ratio = contrast_ratio(candidate, bg);
+        if ratio > best_ratio {
+            best_ratio = ratio;
+            best = candidate;
+        }
+        if ratio >= min {
+            return candidate;
+        }
+    }
+    best
+}
+
+/// Текст на акценте: тот из чёрного и белого, что читается лучше.
+pub fn text_on(accent: Color32) -> Color32 {
+    let on_dark = contrast_ratio(Color32::WHITE, accent);
+    let on_light = contrast_ratio(Color32::BLACK, accent);
+    if on_dark >= on_light {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    }
+}
+
+/// Акцент по обложке: доминирующий насыщенный цвет, пригодный для графики.
+///
+/// Отбор: цвет с наибольшим весом (насыщенность × яркость) в доминирующей
+/// цветовой группе. Затем насыщенность поднимается до заметного уровня,
+/// а контраст к фону доводится до 3.0 — иначе акцент потеряется на фоне.
+pub fn accent_from_pixels(pixels: &[(u8, u8, u8)], background: Color32) -> Color32 {
+    if pixels.is_empty() {
+        return NEON_PINK;
+    }
+    let mut buckets = [0.0f32; 12];
+    for (r, g, b) in pixels {
+        let max = (*r).max(*g).max(*b) as f32;
+        let min = (*r).min(*g).min(*b) as f32;
+        let lightness = (max + min) / 2.0 / 255.0;
+        if lightness < 0.08 || lightness > 0.96 {
+            continue;
+        }
+        let saturation = (max - min) / 255.0 / (1.0 - (2.0 * lightness - 1.0).abs()).max(0.01);
+        let weight = saturation * lightness;
+        let hue = hue_of(*r, *g, *b);
+        let index = (((hue + 15.0) / 30.0) as usize) % 12;
+        buckets[index] += weight;
+    }
+    let (best_index, _) = buckets
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .unwrap_or((0, &0.0));
+    let base = buckets[best_index];
+    if base <= 0.0 {
+        return NEON_PINK;
+    }
+    // Средний цвет доминирующей группы — с уже выбранной насыщенностью.
+    let mut acc = (0.0f32, 0.0f32, 0.0f32);
+    let mut weight_sum = 0.0f32;
+    for (r, g, b) in pixels {
+        let hue = hue_of(*r, *g, *b);
+        let index = (((hue + 15.0) / 30.0) as usize) % 12;
+        if index != best_index {
+            continue;
+        }
+        let max = (*r).max(*g).max(*b) as f32;
+        let min = (*r).min(*g).min(*b) as f32;
+        let lightness = (max + min) / 2.0 / 255.0;
+        let saturation = (max - min) / 255.0 / (1.0 - (2.0 * lightness - 1.0).abs()).max(0.01);
+        let weight = saturation * lightness;
+        acc.0 += *r as f32 * weight;
+        acc.1 += *g as f32 * weight;
+        acc.2 += *b as f32 * weight;
+        weight_sum += weight;
+    }
+    if weight_sum <= 0.0 {
+        return NEON_PINK;
+    }
+    let rgb = (
+        (acc.0 / weight_sum).round() as u8,
+        (acc.1 / weight_sum).round() as u8,
+        (acc.2 / weight_sum).round() as u8,
+    );
+    let saturated = saturate(rgb, 0.55);
+    ensure_contrast(Color32::from_rgb(rgb.0, rgb.1, rgb.2), background, MIN_GRAPHIC_CONTRAST)
+        .lerp_to_gamma(saturated, 0.65)
+}
+
+/// Оттенок в градусах (0..360).
+fn hue_of(r: u8, g: u8, b: u8) -> f32 {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return 0.0;
+    }
+    let hue = if max == r {
+        60.0 * (((g - b) / delta) % 6.0)
+    } else if max == g {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    if hue < 0.0 {
+        hue + 360.0
+    } else {
+        hue
+    }
+}
+
+/// Поднять насыщенность цвета до `min_saturation`, сохраняя оттенок и яркость.
+fn saturate(rgb: (u8, u8, u8), min_saturation: f32) -> Color32 {
+    let (r, g, b) = (rgb.0 as f32, rgb.1 as f32, rgb.2 as f32);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0 / 255.0;
+    let denominator = (1.0 - (2.0 * lightness - 1.0).abs()).max(0.01);
+    let saturation = ((max - min) / 255.0 / denominator).min(1.0);
+    if saturation >= min_saturation {
+        return Color32::from_rgb(rgb.0, rgb.1, rgb.2);
+    }
+    let (h, s, l) = (hue_of(rgb.0, rgb.1, rgb.2), saturation, lightness);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r1, g1, b1) = match h as u32 / 60 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Color32::from_rgb(
+        ((r1 + m) * 255.0).round() as u8,
+        ((g1 + m) * 255.0).round() as u8,
+        ((b1 + m) * 255.0).round() as u8,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contrast_of_black_and_white_is_maximal() {
+        let ratio = contrast_ratio(Color32::BLACK, Color32::WHITE);
+        assert!((ratio - 21.0).abs() < 0.01, "получили {ratio}");
+    }
+
+    #[test]
+    fn palette_text_contrast_meets_wcag_aa() {
+        for kind in ThemeKind::ALL {
+            let palette = Palette::for_theme(kind);
+            assert!(
+                contrast_ratio(palette.text, palette.background) >= MIN_TEXT_CONTRAST,
+                "тема {:?}: текст на фоне {}",
+                kind,
+                contrast_ratio(palette.text, palette.background)
+            );
+            assert!(
+                contrast_ratio(palette.text_muted, palette.background) >= MIN_TEXT_CONTRAST,
+                "тема {:?}: приглушённый текст на фоне {}",
+                kind,
+                contrast_ratio(palette.text_muted, palette.background)
+            );
+            assert!(
+                contrast_ratio(palette.accent, palette.background) >= MIN_GRAPHIC_CONTRAST,
+                "тема {:?}: акцент на фоне {}",
+                kind,
+                contrast_ratio(palette.accent, palette.background)
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_contrast_raises_ratio_to_threshold() {
+        let bg = VOID_BLACK;
+        let dull = Color32::from_rgb(0x22, 0x1C, 0x28);
+        assert!(contrast_ratio(dull, bg) < MIN_TEXT_CONTRAST);
+        let fixed = ensure_contrast(dull, bg, MIN_TEXT_CONTRAST);
+        assert!(
+            contrast_ratio(fixed, bg) >= MIN_TEXT_CONTRAST,
+            "получили {}",
+            contrast_ratio(fixed, bg)
+        );
+    }
+
+    #[test]
+    fn ensure_contrast_keeps_sufficient_color_untouched() {
+        let color = SOFT_WHITE;
+        assert_eq!(ensure_contrast(color, VOID_BLACK, MIN_TEXT_CONTRAST), color);
+    }
+
+    #[test]
+    fn text_on_accent_picks_readable_variant() {
+        let on_light = text_on(Color32::from_rgb(0xFF, 0xD0, 0xF0));
+        let on_dark = text_on(Color32::from_rgb(0x30, 0x10, 0x40));
+        assert!(contrast_ratio(on_light, Color32::from_rgb(0xFF, 0xD0, 0xF0)) >= 4.5);
+        assert!(contrast_ratio(on_dark, Color32::from_rgb(0x30, 0x10, 0x40)) >= 4.5);
+    }
+
+    #[test]
+    fn accent_from_pixels_follows_dominant_hue() {
+        // Доминирует розовый, зелёного почти нет.
+        let pixels: Vec<(u8, u8, u8)> = (0..500)
+            .map(|i| {
+                if i % 10 == 0 {
+                    (0x22, 0xC0, 0x33)
+                } else {
+                    (0xFF, 0x40, 0xC0)
+                }
+            })
+            .collect();
+        let accent = accent_from_pixels(&pixels, VOID_BLACK);
+        let (r, g, b) = (accent.r(), accent.g(), accent.b());
+        assert!(r > g, "акцент должен остаться розовым: {accent:?}");
+        assert!(contrast_ratio(accent, VOID_BLACK) >= MIN_GRAPHIC_CONTRAST);
+    }
+
+    #[test]
+    fn accent_from_empty_pixels_falls_back_to_base_accent() {
+        assert_eq!(accent_from_pixels(&[], VOID_BLACK), NEON_PINK);
+    }
+}

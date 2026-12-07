@@ -1,0 +1,280 @@
+//! Декоративный слой интерфейса: панели, свечение, HUD-сетка, уголки, волна.
+//!
+//! Требования: R1 (глубина вместо плоских панелей), R16 (полупрозрачные
+//! поверхности с читаемым текстом), R10 (акцент точечный, свечение
+//! ограниченно).
+
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+
+use crate::theme::Palette;
+
+/// Скругление углов из дробного радиуса.
+pub fn corner(radius: f32) -> CornerRadius {
+    CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8)
+}
+
+/// Полупрозрачная панель: тень, поверхность, тонкая граница.
+pub fn panel(painter: &Painter, rect: Rect, radius: f32, palette: &Palette) {
+    painter.rect_filled(
+        rect.translate(Vec2::new(0.0, 8.0)),
+        corner(radius),
+        palette.shadow,
+    );
+    painter.rect_filled(rect, corner(radius), palette.surface);
+    painter.rect_stroke(
+        rect,
+        corner(radius),
+        Stroke::new(1.0, palette.border),
+        StrokeKind::Inside,
+    );
+}
+
+/// Контурное свечение: несколько затухающих обводок вокруг прямоугольника.
+///
+/// Свечение не требует отдельного прохода отрисовки — это несколько
+/// полупрозрачных контуров, что дёшево для GPU.
+pub fn glow_rect(painter: &Painter, rect: Rect, radius: f32, color: Color32, strength: f32) {
+    let strength = strength.clamp(0.0, 1.0);
+    if strength <= 0.01 {
+        return;
+    }
+    for (index, spread) in [7.0f32, 4.0, 2.0].iter().enumerate() {
+        let falloff = match index {
+            0 => 0.16,
+            1 => 0.30,
+            _ => 0.62,
+        };
+        let alpha = (falloff * strength * 255.0) as u8;
+        painter.rect_stroke(
+            rect.expand(*spread),
+            corner(radius + spread),
+            Stroke::new(
+                1.0 + (2 - index) as f32 * 0.6,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
+            ),
+            StrokeKind::Middle,
+        );
+    }
+}
+
+/// Свечение круга — для кольца вокруг обложки.
+pub fn glow_circle(painter: &Painter, center: Pos2, radius: f32, color: Color32, strength: f32) {
+    let strength = strength.clamp(0.0, 1.0);
+    if strength <= 0.01 {
+        return;
+    }
+    for (index, spread) in [6.0f32, 3.0].iter().enumerate() {
+        let alpha = (if index == 0 { 0.14 } else { 0.30 } * strength * 255.0) as u8;
+        painter.circle_stroke(
+            center,
+            radius + spread,
+            Stroke::new(
+                1.0 + index as f32,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
+            ),
+        );
+    }
+}
+
+/// Едва заметная сетка на фоне — основа HUD-настроения.
+pub fn hud_grid(painter: &Painter, rect: Rect, palette: &Palette, spacing: f32) {
+    let color = Color32::from_rgba_unmultiplied(
+        palette.accent_secondary.r(),
+        palette.accent_secondary.g(),
+        palette.accent_secondary.b(),
+        0x12,
+    );
+    let mut x = rect.left();
+    while x < rect.right() {
+        painter.line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            Stroke::new(1.0, color),
+        );
+        x += spacing;
+    }
+    let mut y = rect.top();
+    while y < rect.bottom() {
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0, color),
+        );
+        y += spacing;
+    }
+}
+
+/// Уголковые засечки HUD на рамке блока.
+pub fn corner_brackets(painter: &Painter, rect: Rect, length: f32, color: Color32) {
+    let stroke = Stroke::new(1.0, color);
+    let l = length.min(rect.width() * 0.25).min(rect.height() * 0.25);
+    let corners = [
+        (rect.left(), rect.top(), 1.0, 1.0),
+        (rect.right(), rect.top(), -1.0, 1.0),
+        (rect.left(), rect.bottom(), 1.0, -1.0),
+        (rect.right(), rect.bottom(), -1.0, -1.0),
+    ];
+    for (x, y, dx, dy) in corners {
+        painter.line_segment(
+            [Pos2::new(x, y), Pos2::new(x + dx * l, y)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(x, y), Pos2::new(x, y + dy * l)],
+            stroke,
+        );
+    }
+}
+
+/// Точки по периметру прямоугольника со скруглением.
+pub fn rounded_rect_path(rect: Rect, radius: f32) -> Vec<Pos2> {
+    let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let mut points = Vec::new();
+    let corners = [
+        (rect.right() - radius, rect.top() + radius, -std::f32::consts::FRAC_PI_2),
+        (rect.right() - radius, rect.bottom() - radius, 0.0),
+        (rect.left() + radius, rect.bottom() - radius, std::f32::consts::FRAC_PI_2),
+        (rect.left() + radius, rect.top() + radius, std::f32::consts::PI),
+    ];
+    let steps = 10;
+    for (cx, cy, start) in corners {
+        for step in 0..=steps {
+            let angle = start + step as f32 * std::f32::consts::FRAC_PI_2 / steps as f32;
+            points.push(Pos2::new(
+                cx + radius * angle.cos(),
+                cy + radius * angle.sin(),
+            ));
+        }
+    }
+    points
+}
+
+/// Пунктирный контур: линия с разрывами — «сегментированный» неон.
+pub fn dashed_outline(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    color: Color32,
+    width: f32,
+    dash: f32,
+    gap: f32,
+) {
+    let path = rounded_rect_path(rect, radius);
+    if path.len() < 2 {
+        return;
+    }
+    let stroke = Stroke::new(width, color);
+    let mut travelled = 0.0f32;
+    let mut drawing = true;
+    for pair in path.windows(2) {
+        let segment = (pair[1] - pair[0]).length();
+        if segment <= 0.0 {
+            continue;
+        }
+        let mut remaining = segment;
+        let mut start = pair[0];
+        while remaining > 0.0 {
+            let step = if drawing {
+                (dash - travelled).min(remaining)
+            } else {
+                (gap - travelled).min(remaining)
+            };
+            let end = start + (pair[1] - pair[0]).normalized() * step;
+            if drawing {
+                painter.line_segment([start, end], stroke);
+            }
+            start = end;
+            remaining -= step;
+            travelled += step;
+            if travelled >= if drawing { dash } else { gap } {
+                drawing = !drawing;
+                travelled = 0.0;
+            }
+        }
+    }
+}
+
+/// Мягкий ореол за объектом — «свечение фона».
+pub fn halo(painter: &Painter, center: Pos2, radius: f32, color: Color32, strength: f32) {
+    let strength = strength.clamp(0.0, 1.0);
+    for (index, factor) in [1.45f32, 1.2, 1.0].iter().enumerate() {
+        let alpha = (if index == 0 { 0.025 } else { 0.045 } * strength * 255.0) as u8;
+        painter.circle_filled(
+            center,
+            radius * factor,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
+        );
+    }
+}
+
+/// Кольцо с засечками вокруг обложки — элемент HUD-композиции.
+pub fn ring_marks(painter: &Painter, center: Pos2, radius: f32, color: Color32, rotation: f32) {
+    let marks = 36;
+    for index in 0..marks {
+        let angle = rotation + index as f32 / marks as f32 * std::f32::consts::TAU;
+        let long = index % 3 == 0;
+        let inner = radius - if long { 12.0 } else { 6.0 };
+        let direction = Vec2::new(angle.cos(), angle.sin());
+        painter.line_segment(
+            [
+                Pos2::new(center.x + direction.x * inner, center.y + direction.y * inner),
+                Pos2::new(center.x + direction.x * radius, center.y + direction.y * radius),
+            ],
+            Stroke::new(1.0, color),
+        );
+    }
+}
+
+/// Нижняя волна: мягкая заливка по синусоиде — «пол» композиции.
+pub fn wave_band(painter: &Painter, rect: Rect, color: Color32, phase: f32, amplitude: f32) {
+    let steps = 96;
+    let mut points = Vec::with_capacity(steps + 2);
+    for index in 0..=steps {
+        let t = index as f32 / steps as f32;
+        let x = rect.left() + rect.width() * t;
+        let y = rect.bottom()
+            - rect.height() * (0.5 + 0.5 * (t * std::f32::consts::TAU + phase).sin())
+            * amplitude;
+        points.push(Pos2::new(x, y));
+    }
+    let mut fill = points.clone();
+    fill.push(Pos2::new(rect.right(), rect.bottom()));
+    fill.push(Pos2::new(rect.left(), rect.bottom()));
+    painter.add(Shape::convex_polygon(
+        fill,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x1F),
+        Stroke::NONE,
+    ));
+    // Тонкая линия по гребню волны — читаемый силуэт вместо пятна.
+    for pair in points.windows(2) {
+        painter.line_segment(
+            [pair[0], pair[1]],
+            Stroke::new(1.2, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x8C)),
+        );
+    }
+}
+
+/// Разделительная линия с акцентным участком.
+pub fn divider(painter: &Painter, rect: Rect, palette: &Palette, accent_ratio: f32) {
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, Vec2::new(rect.width(), 1.0)),
+        CornerRadius::ZERO,
+        palette.border,
+    );
+    let width = (rect.width() * accent_ratio.clamp(0.0, 1.0)).max(1.0);
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, Vec2::new(width, 1.0)),
+        CornerRadius::ZERO,
+        palette.accent,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corner_converts_float_radius() {
+        assert_eq!(corner(12.4), CornerRadius::same(12));
+        assert_eq!(corner(-3.0), CornerRadius::same(0));
+        assert_eq!(corner(300.0), CornerRadius::same(255));
+    }
+}

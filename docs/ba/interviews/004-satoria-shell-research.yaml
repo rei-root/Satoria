@@ -1,0 +1,136 @@
+# Изучение документации — задача 004-satoria-shell, фаза «интервью».
+# Версии сверены с crates.io API 2026-12-07; страницы docs.rs проверены кодом
+# ответа 200 в тот же день.
+- id: SRC-004-01
+  phase: интервью
+  kind: capabilities
+  title: "winit 0.30.13 — полноэкранный режим окна"
+  url: "https://docs.rs/winit/0.30.13/winit/"
+  version: "0.30.13"
+  currency_evidence: "crates.io API: winit max_stable_version 0.30.13, обновлён 2026-10-24; docs.rs/winit/0.30.13 отдаёт 200"
+  topics:
+    - "Window::set_fullscreen — переключение полноэкранного режима"
+    - "Window::set_min_size — минимальный размер окна"
+  findings: >
+    Полноэкранный режим переключается на лету, окно можно вернуть в обычный
+    размер без перезапуска. Минимальный размер задаётся при создании окна —
+    он же защищает от слишком мелкой компоновки.
+  capabilities:
+    - id: C-winit-fullscreen
+      name: "Полноэкранный режим окна (winit)"
+      decision: нужно
+      rationale: "PDF-спецификация, раздел 10: полноэкранный музыкальный режим с крупной обложкой, визуализацией и декоративным фоном."
+    - id: C-egui-immediate
+      name: "Immediate-mode интерфейс (egui + eframe)"
+      decision: нужно
+      rationale: "Полноэкранная композиция и состояния плеера рисуются в том же окне, той же дизайн-системой."
+- id: SRC-004-02
+  phase: интервью
+  kind: capabilities
+  title: "ksni 0.3.8 — значок в системном трее (StatusNotifierItem)"
+  url: "https://docs.rs/ksni/0.3.8/ksni/"
+  version: "0.3.8"
+  currency_evidence: "crates.io API: ksni max_stable_version 0.3.8, обновлён 2026-11-26; docs.rs/ksni/0.3.8 отдаёт 200"
+  topics:
+    - "StatusNotifierItem — регистрация значка и меню в трее"
+    - "Обновление подписи и состояния воспроизведения"
+  findings: >
+    ksni реализует StatusNotifierItem на чистом Rust через zbus — без GTK и
+    без системных сборочных зависимостей, что важно для требования лёгкости
+    (вопрос 9). Значок и меню (показать/скрыть окно, выход) обновляются на
+    лету, состояние воспроизведения видно в трее.
+  capabilities:
+    - id: C-ksni
+      name: "Значок в системном трее без GTK (ksni)"
+      decision: нужно
+      rationale: "Владелец, вопрос 6: системный трей со значком приложения."
+    - id: C-tray-icon-gtk
+      name: "Значок в трее через GTK3 (tray-icon)"
+      decision: не_нужно
+      rationale: "В системе нет dev-библиотек GTK3, а сборка тянула бы GTK в зависимости — вопреки требованию лёгкости (вопрос 9)."
+- id: SRC-004-03
+  phase: интервью
+  kind: capabilities
+  title: "zbus 6.6.0 — MPRIS2 поверх D-Bus"
+  url: "https://docs.rs/zbus/6.6.0/zbus/"
+  version: "6.6.0"
+  currency_evidence: "crates.io API: zbus max_stable_version 6.6.0, обновлён 2026-11-30; docs.rs/zbus/6.6.0 отдаёт 200"
+  topics:
+    - "Регистрация объекта на шине сессии"
+    - "Экспорт интерфейса MPRIS2 (Player)"
+  findings: >
+    zbus — чисто-Rust клиент D-Bus: на шине сессии регистрируется объект с
+    интерфейсом org.mpris.MediaPlayer2.Player. Через него видны название трека,
+    исполнитель, обложка и состояние воспроизведения, а команды play/pause,
+    next/previous, seek и position работают из внешнего плеера и с клавиатуры.
+  capabilities:
+    - id: C-zbus-mpris
+      name: "Интерфейс MPRIS2 по D-Bus (zbus)"
+      decision: нужно
+      rationale: "Владелец, вопрос 6: управление воспроизведением с клавиатуры и из системного трея."
+- id: SRC-004-04
+  phase: интервью
+  kind: capabilities
+  title: "Портал глобальных горячих клавиш и X11-альтернатива"
+  url: "https://docs.rs/ashpd/0.14.3/ashpd/"
+  version: "ashpd 0.14.3 (портал global-shortcuts) / global-hotkey 0.11.0 (X11)"
+  currency_evidence: "crates.io API: ashpd max_stable_version 0.14.3, обновлён 2026-11-21; global-hotkey max_stable_version 0.11.0, обновлён 2026-12-03; обе страницы docs.rs отдают 200"
+  topics:
+    - "ashpd: портал global-shortcuts"
+    - "global-hotkey: перехват клавиш только на X11"
+  findings: >
+    Глобальные горячие клавиши на Wayland возможны только через портал
+    global-shortcuts; библиотека global-hotkey работает лишь на X11 и на
+    Wayland молча не перехватывает. Поэтому реализация опирается на портал,
+    а при его отсутствии глобальные клавиши просто не регистрируются —
+    локальные клавиши окна продолжают работать.
+  capabilities:
+    - id: C-portal-globalshortcuts
+      name: "Глобальные горячие клавиши через портал global-shortcuts"
+      decision: нужно
+      rationale: "Владелец, вопрос 6: горячие клавиши локальные и глобальные; на Wayland глобальные доступны только через портал."
+    - id: C-global-hotkey-x11
+      name: "Перехват глобальных клавиш на X11 (global-hotkey)"
+      decision: не_нужно
+      rationale: "Не работает на Wayland, а поддержка обеих платформ обязательна (вопрос 2)."
+- id: SRC-004-05
+  phase: интервью
+  kind: capabilities
+  title: "xdg 3.0.0 и serde_json 1.0.157 — настройки и состояние в XDG-каталогах"
+  url: "https://docs.rs/xdg/3.0.0/xdg/"
+  version: "xdg 3.0.0 / serde_json 1.0.157"
+  currency_evidence: "crates.io API: xdg max_stable_version 3.0.0, serde_json max_stable_version 1.0.157; обе страницы docs.rs отдают 200"
+  topics:
+    - "xdg: каталоги конфигурации, данных и состояния"
+    - "serde_json: запись и чтение настроек"
+  findings: >
+    Настройки и состояние кладутся в ~/.config/satoria и ~/.local/state/satoria
+    по правилам XDG — так они переживают перезапуск и не зависят от рабочего
+    каталога приложения.
+  capabilities:
+    - id: C-xdg
+      name: "Каталоги конфигурации и состояния по XDG (xdg)"
+      decision: нужно
+      rationale: "Владелец, вопрос 6: состояние и настройки сохраняются и переживают перезапуск."
+    - id: C-serde-json
+      name: "Сохранение настроек и состояния в JSON (serde_json)"
+      decision: нужно
+      rationale: "Владелец, вопрос 6: последний трек, позиция, громкость, тема и режим визуализации сохраняются."
+- id: SRC-004-06
+  phase: интервью
+  kind: capabilities
+  title: "tracing 0.1.44 и tracing-appender 0.2.5 — файловые логи"
+  url: "https://docs.rs/tracing-appender/0.2.5/tracing_appender/"
+  version: "tracing 0.1.44 / tracing-appender 0.2.5"
+  currency_evidence: "crates.io API: tracing max_stable_version 0.1.44, tracing-appender max_stable_version 0.2.5; страница docs.rs/tracing-appender/0.2.5 отдаёт 200"
+  topics:
+    - "Запись событий в файл с ротацией"
+    - "Уровни логирования"
+  findings: >
+    Логи пишутся в ~/.local/state/satoria с ротацией по размеру. Никаких
+    сетевых отправок: телеметрии в приложении нет (вопрос 7).
+  capabilities:
+    - id: C-tracing
+      name: "Файловые логи с ротацией (tracing)"
+      decision: нужно
+      rationale: "Владелец, вопрос 16: пропущенные файлы и папки без прав фиксируются в логе."

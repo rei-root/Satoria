@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Satoria
+Comment=Музыкальный плеер в аниме-футуристичной HUD-эстетике
+Exec=satoria
+Icon=Satoria
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=music;player;audio;плеер;музыка;
+StartupWMClass=satoria
+StartupNotify=true

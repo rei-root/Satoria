@@ -1,0 +1,12 @@
+set_id: satoria-player
+members:
+- task_id: 002-satoria-visual-core
+  depends_on: []
+- task_id: 003-satoria-library
+  depends_on: []
+- task_id: 004-satoria-shell
+  depends_on: []
+cohesion_decision: связные
+split_into: []
+state: null
+crosstest: []

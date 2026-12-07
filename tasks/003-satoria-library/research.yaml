@@ -1,0 +1,136 @@
+entries:
+- id: SRC-003-01
+  phase: интервью
+  kind: capabilities
+  title: ignore 0.4.35 — обход дерева каталогов с фильтрами
+  findings: ignore умеет рекурсивно обходить каталоги, пропускать скрытые файлы и
+    системные каталоги, применять фильтры по расширению и отдавать пути асинхронно
+    — обход можно вести в фоне, не блокируя интерфейс.
+  url: https://docs.rs/ignore/0.4.35/ignore/
+  version: 0.4.35
+  currency_evidence: 'crates.io API: ignore max_stable_version 0.4.35, обновлён 2026-11-22;
+    docs.rs/ignore/0.4.35 отдаёт 200'
+  topics:
+  - WalkBuilder — рекурсивный обход с исключением скрытых файлов
+  - Фильтры по расширению и по размеру
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-ignore-scan
+    name: Фоновый обход дерева папок (ignore)
+    decision: нужно
+    rationale: 'Владелец, вопрос 3: библиотека строится из локальных папок; сканирование
+      не должно блокировать интерфейс.'
+  - id: C-sqlite-index
+    name: Внешняя база данных для индекса библиотеки
+    decision: не_нужно
+    rationale: Владелец не запрашивал; объём личной библиотеки помещается в память,
+      а лишняя зависимость противоречит требованию лёгкости (вопрос 9).
+  recorded_at: '2026-12-07T09:26:03+00:00'
+- id: SRC-003-02
+  phase: интервью
+  kind: capabilities
+  title: symphonia 0.6.1 — метаданные тегов и встроенная обложка
+  findings: symphonia отдаёт метаданные тегов для mp3, flac, ogg, m4a и wav, включая
+    встроенную картинку обложки. Битый файл даёт ошибку чтения — её нужно перехватывать
+    и пропускать файл, а не ронять сканирование.
+  url: https://docs.rs/symphonia/0.6.1/symphonia/
+  version: 0.6.1
+  currency_evidence: 'crates.io API: symphonia max_stable_version 0.6.1, обновлён
+    2026-08-13; docs.rs/symphonia/0.6.1 отдаёт 200'
+  topics:
+  - 'TagReader: название, исполнитель, альбом, номер трека, год'
+  - Метаданные с картинкой обложки
+  - Поведение при битом файле
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-symphonia-metadata
+    name: Чтение метаданных тегов
+    decision: нужно
+    rationale: 'Владелец, вопрос 6: группировка по альбомам и исполнителям и поиск
+      строятся по метаданным.'
+  - id: C-symphonia-artwork
+    name: Извлечение встроенной обложки из метаданных
+    decision: нужно
+    rationale: 'PDF-спецификация, раздел 5: обложка приоритетно берётся из метаданных
+      трека.'
+  - id: C-tags-write
+    name: Запись и правка тегов (lofty)
+    decision: не_нужно
+    rationale: Владелец не запрашивал; правка метаданных вне объявленных границ (вопрос
+      7).
+  recorded_at: '2026-12-07T09:26:03+00:00'
+- id: SRC-003-03
+  phase: интервью
+  kind: capabilities
+  title: egui 0.38.0 — списки, навигация и поиск по библиотеке
+  findings: Списки альбомов и треков — обычные egui-виджеты; длинные списки требуют
+    ScrollArea с виртуализацией, иначе кадр дорожает по мере роста библиотеки. Поиск
+    строится собственным индексом по метаданным без внешнего движка.
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200'
+  topics:
+  - ScrollArea и Grid для длинных списков
+  - egui::Context::run — перерисовка по требованию
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-egui-immediate
+    name: Immediate-mode интерфейс (egui + eframe)
+    decision: нужно
+    rationale: 'Владелец: навигация по библиотеке — часть того же окна в той же стилистике.'
+  - id: C-search-engine
+    name: Внешний поисковый движок
+    decision: не_нужно
+    rationale: Поиск по названию, исполнителю и альбому закрывается собственным индексом;
+      внешний движок не нужен.
+  recorded_at: '2026-12-07T09:26:03+00:00'
+- id: SRC-003-04
+  phase: интервью
+  kind: capabilities
+  title: rfd 0.18.0 — выбор папки с музыкой
+  findings: На Linux rfd работает через xdg-desktop-portal; в этой машине портал не
+    установлен, поэтому рядом с кнопкой «Добавить папку» обязателен ручной ввод пути
+    — это согласовано с владельцем в вопросе 15.
+  url: https://docs.rs/rfd/0.18.0/rfd/
+  version: 0.18.0
+  currency_evidence: 'crates.io API: rfd max_stable_version 0.18.0, обновлён 2026-11-07;
+    docs.rs/rfd/0.18.0 отдаёт 200'
+  topics:
+  - FolderDialog на Linux
+  - Зависимость от xdg-desktop-portal
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-rfd-dir
+    name: Системный диалог выбора папки (rfd)
+    decision: нужно
+    rationale: 'Владелец, вопросы 3 и 15: папки с музыкой добавляются через диалог,
+      при его недоступности — вручную.'
+  recorded_at: '2026-12-07T09:26:03+00:00'
+- id: SRC-003-05
+  phase: интервью
+  kind: capabilities
+  title: serde_json 1.0.157 — хранение плейлистов пользователя
+  findings: Плейлисты пользователя — небольшой объём структурированных данных; JSON
+    в XDG-каталоге конфигурации читается без зависимостей и легко переносится между
+    версиями.
+  url: https://docs.rs/serde_json/1.0.157/serde_json/
+  version: 1.0.157
+  currency_evidence: 'crates.io API: serde_json max_stable_version 1.0.157, обновлён
+    2026-12-07; docs.rs/serde_json/1.0.157 отдаёт 200'
+  topics:
+  - Сериализация структур в JSON
+  - Чтение и запись файла состояния
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-serde-json
+    name: Хранение плейлистов в JSON (serde_json)
+    decision: нужно
+    rationale: 'Владелец, вопрос 6: пользовательские плейлисты создаются, редактируются
+      и сохраняются между запусками.'
+  recorded_at: '2026-12-07T09:26:03+00:00'

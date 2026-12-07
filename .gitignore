@@ -1,3 +1,11 @@
 # Материалы визуальной спецификации — только входные данные, в репозиторий не попадают.
 music_player_visual_specification.pdf
 screen_player.PNG
+
+# Сборка Rust и кэши тестов.
+target/
+__pycache__/
+.pytest_cache/
+
+# Временные замки орка не хранятся в истории.
+tasks/**/.lock

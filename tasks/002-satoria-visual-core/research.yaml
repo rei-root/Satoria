@@ -1,0 +1,283 @@
+entries:
+- id: SRC-002-01
+  phase: интервью
+  kind: capabilities
+  title: egui/eframe 0.38.0 — immediate-mode GUI поверх wgpu
+  findings: 'egui 0.38 — immediate-mode: содержимое окна строится каждый кадр из обычных
+    структур, без отдельного сценарного графа. Для неонового HUD есть всё нужное:
+    Painter рисует произвольные примитивы (свечение, частицы, waveform), Fonts::insert
+    принимает собственные TTF, Visuals задаёт палитру и тени, Context::request_repaint_after
+    даёт контроль над частотой перерисовки, egui_extras грузит и масштабирует изображения
+    обложек. Render backend — wgpu, поэтому окно работает и на X11, и на Wayland.'
+  url: https://docs.rs/egui/0.38.0/egui/
+  version: 0.38.0
+  currency_evidence: 'crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01;
+    docs.rs/egui/0.38.0 отдаёт 200; на странице Context присутствует request_repaint_after'
+  topics:
+  - egui::Context::run — цикл кадра и управление перерисовкой
+  - egui::Painter — произвольная отрисовка примитивов
+  - egui::Fonts::insert — собственные шрифты TTF/OTF
+  - egui::Visuals — палитра, тени, скругления
+  - egui_extras::install_image_loaders — загрузка и масштабирование обложек
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-egui-immediate
+    name: Immediate-mode интерфейс (egui + eframe)
+    decision: нужно
+    rationale: 'Владелец: плеер должен быть лёгким по нагрузке и при этом богатым
+      на вид; immediate-mode даёт полный контроль над отрисовкой без веса декларативного
+      фреймворка.'
+  - id: C-egui-painter
+    name: Произвольная отрисовка через egui::Painter
+    decision: нужно
+    rationale: 'Владелец: свечение, частицы, waveform и HUD-декор не собираются на
+      стандартных виджетах.'
+  - id: C-egui-repaint
+    name: Управление перерисовкой (request_repaint / request_repaint_after)
+    decision: нужно
+    rationale: 'Владелец, вопрос 9: в простое и на паузе перерисовок нет вообще, GPU
+      не используется.'
+  - id: C-egui-fonts
+    name: Собственные шрифты через egui::Fonts::insert
+    decision: нужно
+    rationale: 'Владелец, вопрос 14: Rajdhani для заголовков и HUD-подписей, Manrope
+      для основного текста.'
+  - id: C-egui-visuals
+    name: Настройка палитры и стилей (egui::Visuals)
+    decision: нужно
+    rationale: 'Владелец, вопросы 6 и 10: тёмная база, точечный неоновый акцент, сменяемые
+      темы без перестройки компонентов.'
+  - id: C-egui-images
+    name: Загрузка и масштабирование изображений (egui_extras)
+    decision: нужно
+    rationale: 'PDF-спецификация, раздел 5: обложка показывается с сохранением пропорций,
+      при отсутствии — нейтральный плейсхолдер.'
+  - id: C-egui-accessibility
+    name: Доступность через accesskit
+    decision: не_нужно
+    rationale: Владелец не запрашивал; вне объявленных границ (вопрос 7).
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-02
+  phase: интервью
+  kind: capabilities
+  title: winit 0.30.13 — окно, X11/Wayland, полноэкранный режим
+  findings: winit 0.30 — окно на X11 и Wayland, размер и позиция задаются при создании,
+    окно можно свернуть и развернуть, полноэкранный режим включается переключателем.
+    Цикл событий умеет просить перерисовку по требованию — это позволяет приложению
+    не перерисовывать окно, когда ничего не изменилось.
+  url: https://docs.rs/winit/0.30.13/winit/
+  version: 0.30.13
+  currency_evidence: 'crates.io API: winit max_stable_version 0.30.13, обновлён 2026-10-24;
+    docs.rs/winit/0.30.13 отдаёт 200'
+  topics:
+  - WindowBuilder — создание окна и выбор бэкенда
+  - Window::set_fullscreen — полноэкранный режим
+  - EventLoop::run — цикл событий и запросы перерисовки
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-winit-window
+    name: Окно на X11 и Wayland (winit)
+    decision: нужно
+    rationale: 'Владелец, вопрос 2: сейчас Linux, оба дисплей-сервера, код без привязки
+      к платформе.'
+  - id: C-winit-fullscreen
+    name: Полноэкранный режим (Window::set_fullscreen)
+    decision: отложено
+    rationale: Возможность нужна, но относится к задаче 004-satoria-shell; в 002 каркас
+      готовит только окно.
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-03
+  phase: интервью
+  kind: capabilities
+  title: wgpu 31.0.1 — GPU-бэкенд egui
+  findings: 'egui рисует через wgpu; на машине есть AMD Radeon Vega с Vulkan-драйвером
+    (radeon_icd) и Mesa для OpenGL, поэтому доступны оба бэкенда. Управление числом
+    кадров остаётся на стороне приложения: egui перерисовывает кадр только тогда,
+    когда об этом попросили.'
+  url: https://docs.rs/wgpu/31.0.1/wgpu/
+  version: 31.0.1
+  currency_evidence: 'crates.io API: wgpu max_stable_version 31.0.1, обновлён 2026-12-05;
+    docs.rs/wgpu/31.0.1 отдаёт 200'
+  topics:
+  - Бэкенды Vulkan и OpenGL
+  - Ограничение частоты кадров и энергопотребление
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-wgpu
+    name: GPU-рендеринг через wgpu (Vulkan/OpenGL)
+    decision: нужно
+    rationale: 'Владелец, вопрос 9: анимация должна быть богатой, но нагрузка на GPU
+      — не выше 15%.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-04
+  phase: интервью
+  kind: capabilities
+  title: cpal 0.18.2 — вывод звука и доступ к PCM в колбэке
+  findings: 'cpal 0.18 даёт вывод через ALSA, PulseAudio и JACK. В колбэке отдаются
+    те же сэмплы, которые уходят в устройство — их можно копить в кольцевой буфер
+    и отдавать визуализации, без записи с микрофона. Отсутствие устройства вывода
+    — обычная ситуация, а не исключение: её надо обрабатывать сообщением в интерфейсе.'
+  url: https://docs.rs/cpal/0.18.2/cpal/
+  version: 0.18.2
+  currency_evidence: 'crates.io API: cpal max_stable_version 0.18.2, обновлён 2026-08-16;
+    docs.rs/cpal/0.18.2 отдаёт 200'
+  topics:
+  - 'Хост устройств: ALSA, PulseAudio, JACK'
+  - build_output_stream — вывод с колбэком по сэмплам
+  - Отсутствие устройства вывода и его обработка
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-cpal-output
+    name: Вывод звука через системное устройство (cpal)
+    decision: нужно
+    rationale: 'Владелец, вопросы 3 и 6: плеер играет локальные файлы через системное
+      устройство.'
+  - id: C-cpal-tap
+    name: Доступ к PCM-сэмплам в аудио-колбэке
+    decision: нужно
+    rationale: 'PDF-спецификация, раздел 6: визуализация реагирует на реальный аудиосигнал.'
+  - id: C-cpal-record
+    name: Запись звука с микрофона
+    decision: не_нужно
+    rationale: Плеер только воспроизводит; запись вне объявленных границ (вопрос 7).
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-05
+  phase: интервью
+  kind: capabilities
+  title: symphonia 0.6.1 — декодирование, метаданные, встроенная обложка
+  findings: symphonia 0.6 читает mp3, flac, ogg, m4a и wav, отдаёт метаданные тегов
+    (название, исполнитель, альбом, номер трека) и встроенную картинку обложки. Умеет
+    перематывать по времени. Запись тегов не входит в задачу — она вне объявленных
+    границ.
+  url: https://docs.rs/symphonia/0.6.1/symphonia/
+  version: 0.6.1
+  currency_evidence: 'crates.io API: symphonia max_stable_version 0.6.1, обновлён
+    2026-08-13; docs.rs/symphonia/0.6.1 отдаёт 200'
+  topics:
+  - Форматы mp3, flac, ogg, m4a, wav
+  - 'FormatReader: метаданные тегов и встроенная обложка'
+  - Перемотка по времени
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-symphonia-decode
+    name: Декодирование mp3, flac, ogg, m4a, wav (symphonia)
+    decision: нужно
+    rationale: 'Владелец, вопрос 3: локальная библиотека, перечисленные форматы.'
+  - id: C-symphonia-metadata
+    name: Чтение метаданных тегов и встроенной обложки
+    decision: нужно
+    rationale: 'PDF-спецификация, раздел 5: обложка берётся из метаданных, при отсутствии
+      — cover.jpg или плейсхолдер.'
+  - id: C-symphonia-seek
+    name: Перемотка по времени внутри трека
+    decision: нужно
+    rationale: 'Владелец, вопрос 6: перемотка обязательна в панели воспроизведения.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-06
+  phase: интервью
+  kind: capabilities
+  title: rustfft 6.4.1 — спектр аудиосигнала
+  findings: rustfft даёт FFT без внешних зависимостей; спектр удобно считать в отдельном
+    потоке, с окном Hann и разбиением на полосы — так движение получается сглаженным,
+    без резких скачков, как требует PDF-спецификация.
+  url: https://docs.rs/rustfft/6.4.1/rustfft/
+  version: 6.4.1
+  currency_evidence: 'crates.io API: rustfft max_stable_version 6.4.1, обновлён 2025-09-18;
+    docs.rs/rustfft/6.4.1 отдаёт 200'
+  topics:
+  - Быстрое преобразование Фурье
+  - Окно Hann и разбиение по полосам
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-rustfft
+    name: Спектр аудиосигнала (rustfft)
+    decision: нужно
+    rationale: 'PDF-спецификация, раздел 6: режим «спектр» — столбцы разной высоты
+      с плавным переходом цветов.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-07
+  phase: интервью
+  kind: capabilities
+  title: resampler 0.5.2 — приведение сэмплов к частоте устройства
+  findings: Частота сэмплов в файле и в устройстве вывода не совпадает. Без ресемплинга
+    звук будет играть с неверной скоростью; resampler 0.5 приводит поток к частоте
+    устройства.
+  url: https://docs.rs/resampler/0.5.2/resampler/
+  version: 0.5.2
+  currency_evidence: 'crates.io API: resampler max_stable_version 0.5.2, обновлён
+    2026-10-10; docs.rs/resampler/0.5.2 отдаёт 200'
+  topics:
+  - Ресемплинг сэмплов в частоту выходного устройства
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-resampler
+    name: Ресемплинг под частоту выходного устройства
+    decision: нужно
+    rationale: 'Владелец, вопрос 6: скорость воспроизведения и корректный звук для
+      файлов с разной частотой дискретизации.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-08
+  phase: интервью
+  kind: capabilities
+  title: Rajdhani и Manrope — шрифты Google Fonts (лицензия OFL 1.1)
+  findings: Оба шрифта поддерживают кириллицу, что важно для русского интерфейса.
+    Лицензия OFL 1.1 позволяет включать файлы шрифтов в репозиторий и распространять
+    бинарь; в репозиторий рядом со шрифтами кладётся копия лицензии.
+  url: https://fonts.google.com/specimen/Rajdhani
+  version: OFL 1.1 (наборы Rajdhani и Manrope в репозитории google/fonts)
+  currency_evidence: Обе страницы Google Fonts отдают 200; лицензии OFL 1.1 лежат
+    в репозитории google/fonts (OFL.txt для rajdhani и manrope) и доступны для распространения
+  topics:
+  - Rajdhani — заголовки и HUD-подписи
+  - Manrope — основной текст
+  - 'Условия распространения: при redistribute требуется копия лицензии'
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-fonts-ofl
+    name: Шрифты Rajdhani и Manrope с кириллицей (OFL 1.1)
+    decision: нужно
+    rationale: 'Владелец, вопрос 14: выбраны именно эти шрифты, русский интерфейс
+      без переключателя.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-09
+  phase: интервью
+  kind: capabilities
+  title: rfd 0.18.0 — диалог выбора файла и папки
+  findings: На Linux rfd работает через xdg-desktop-portal. В этой машине сервис портала
+    не установлен, поэтому диалог может не открыться — значит рядом с кнопкой обязателен
+    ручной ввод пути (это и было согласовано с владельцем в вопросе 15).
+  url: https://docs.rs/rfd/0.18.0/rfd/
+  version: 0.18.0
+  currency_evidence: 'crates.io API: rfd max_stable_version 0.18.0, обновлён 2026-11-07;
+    docs.rs/rfd/0.18.0 отдаёт 200'
+  topics:
+  - FileDialog и FolderDialog на Linux
+  - Зависимость от xdg-desktop-portal
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-rfd-dialog
+    name: Системный диалог выбора файла и папки (rfd)
+    decision: нужно
+    rationale: 'Владелец, вопрос 15: добавление папки и открытие трека — через системный
+      диалог, с ручным вводом как запасным путём.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
+- id: SRC-002-10
+  phase: интервью
+  kind: not_applicable
+  title: Визуальная спецификация продукта — локальный документ
+  findings: 'Внешней документации по продукту нет: визуальная спецификация лежит локальным
+    файлом (music_player_visual_specification.pdf) и по условию владельца не попадает
+    в репозиторий. Её требования записаны в requirements.yaml со ссылкой на источник
+    (раздел документа), а платформенные возможности перечислены в записях выше.'
+  reason: 'Спецификация продукта — локальный входной документ, а не внешний API: публичной
+    документации, которую нужно изучать по свежести, у него нет.'
+  recorded_at: '2026-12-07T09:24:47+00:00'
