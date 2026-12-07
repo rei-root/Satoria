@@ -1312,11 +1312,11 @@ impl SatoriaApp {
         }
     }
 
-    /// Область визуализации и полоса прогресса.
+    /// Область визуализации и таймлайн.
     fn draw_viz(&mut self, ui: &mut Ui, rect: Rect, metrics: &LayoutMetrics) {
         let palette = self.palette;
         let frame = self.engine.analysis();
-        let label_height = 18.0;
+        let label_height = 22.0;
         let panel_rect = Rect::from_min_size(
             rect.min,
             Vec2::new(rect.width(), (rect.height() - label_height).max(40.0)),
@@ -1325,8 +1325,6 @@ impl SatoriaApp {
         render::panel(painter, panel_rect, 12.0, &palette);
 
         let inner = panel_rect.shrink(12.0);
-        let id = ui.scope_id().with("viz");
-        let response = ui.interact(panel_rect, id, Sense::click_and_drag());
         // Ничего не играет — звуковая волна прямая: никакой имитации сигнала.
         let playing = self.engine.state() == PlayerState::Playing;
         if !playing {
@@ -1353,36 +1351,51 @@ impl SatoriaApp {
             }
         }
 
-        let progress = self.progress_ratio();
-        let bar = Rect::from_min_size(
-            Pos2::new(inner.left(), inner.bottom() - 2.0),
-            Vec2::new(inner.width() * progress, 2.0),
+        // Таймлайн под панелью: прошедшее время, ползунок, полное время.
+        // Ползунок выглядит как у громкости: тонкая линия, заполненная часть
+        // акцентом, хвост приглушённый, круглый бегунок.
+        let label_rect = Rect::from_min_size(
+            Pos2::new(rect.left(), panel_rect.max.y),
+            Vec2::new(rect.width(), label_height),
         );
-        painter.rect_filled(bar, CornerRadius::ZERO, palette.accent);
-
-        if response.clicked() || response.dragged() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let ratio = ((pointer.x - inner.left()) / inner.width()).clamp(0.0, 1.0);
-                let position = self.now_playing.duration.mul_f32(ratio);
-                self.engine.seek(position);
-            }
-        }
-
-        let label_y = panel_rect.max.y + label_height - 4.0;
+        let time_width = 44.0;
+        let elapsed_rect = Rect::from_min_size(label_rect.min, Vec2::new(time_width, label_height));
+        let total_rect = Rect::from_min_size(
+            Pos2::new(label_rect.right() - time_width, label_rect.min.y),
+            Vec2::new(time_width, label_height),
+        );
         painter.text(
-            Pos2::new(rect.left() + 4.0, label_y),
-            egui::Align2::LEFT_BOTTOM,
+            elapsed_rect.left_top(),
+            egui::Align2::LEFT_TOP,
             format_time(self.engine.position()),
             FontId { size: 12.0, family: FontFamily::Monospace },
             palette.text_muted,
         );
         painter.text(
-            Pos2::new(rect.right() - 4.0, label_y),
-            egui::Align2::RIGHT_BOTTOM,
+            total_rect.right_top(),
+            egui::Align2::RIGHT_TOP,
             format_time(self.now_playing.duration),
             FontId { size: 12.0, family: FontFamily::Monospace },
             palette.text_muted,
         );
+        let slider_rect = Rect::from_min_size(
+            Pos2::new(
+                elapsed_rect.max.x + 8.0,
+                label_rect.center().y - 7.0,
+            ),
+            Vec2::new(
+                (total_rect.left() - elapsed_rect.max.x - 16.0).max(40.0),
+                14.0,
+            ),
+        );
+        let mut ratio = self.progress_ratio();
+        let response = timeline_slider(ui, slider_rect, &mut ratio, &palette);
+        if (response.clicked() || response.dragged())
+            && self.now_playing.duration.as_secs_f32() > 0.0
+        {
+            let position = self.now_playing.duration.mul_f32(ratio);
+            self.engine.seek(position);
+        }
     }
 
     /// Доля прослушанного.
@@ -2118,6 +2131,46 @@ fn fit_text(painter: &Painter, text: &str, font: FontId, color: Color32, max_wid
     let mut cut: String = text.chars().take(low).collect();
     cut.push_str(ellipsis);
     cut
+}
+
+/// Таймлайн трека: ползунок с круглым бегунком — как у громкости.
+///
+/// Бегунок тянут мышью, клик по линии перематывает.
+fn timeline_slider(ui: &mut Ui, rect: Rect, ratio: &mut f32, palette: &Palette) -> egui::Response {
+    let painter = ui.painter();
+    let id = ui.scope_id().with("timeline-slider");
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let knob_radius = 6.0;
+    let usable = (rect.width() - knob_radius * 2.0).max(1.0);
+    if response.clicked() || response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            *ratio = ((pointer.x - rect.left() - knob_radius) / usable).clamp(0.0, 1.0);
+        }
+    }
+    let y = rect.center().y;
+    let left = rect.left() + knob_radius;
+    let right = rect.right() - knob_radius;
+    // Хвост ползунка — приглушённый, заполненная часть — акцентом.
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(right - left, 2.0)),
+        CornerRadius::same(1),
+        palette.border,
+    );
+    let filled = left + (right - left) * ratio.clamp(0.0, 1.0);
+    if filled > left {
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(filled - left, 2.0)),
+            CornerRadius::same(1),
+            palette.accent,
+        );
+    }
+    let knob = Pos2::new(filled, y);
+    if response.dragged() {
+        painter.circle_filled(knob, knob_radius + 3.0, palette.accent.gamma_multiply(0.25));
+    }
+    painter.circle_filled(knob, knob_radius, palette.text);
+    painter.circle_stroke(knob, knob_radius, Stroke::new(1.0, palette.accent));
+    response
 }
 
 /// Тонкий ползунок громкости: линия, заполненная часть и круглый бегунок.
