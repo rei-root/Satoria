@@ -110,11 +110,11 @@ for track in tracks:
     assert result.returncode == 0, f"{track.name}: {result.stderr}"
     data = json.loads(result.stdout)
     report = data.get("underrun_report")
-    assert report is not None, (
-        f"{track.name}: в отчёте нет журнала потерь — позиция потери не видна"
-    )
     assert data["underruns"] == 0, (
         f"{track.name}: потери данных {data['underruns']} — {report}"
+    )
+    assert report is not None, (
+        f"{track.name}: в отчёте нет журнала потерь — позиция потери не видна"
     )
     print(f"{track.name}: потерь нет, позиция {data['position_seconds']:.1f} с")
 print(f"проверено треков: {len(tracks)}")
