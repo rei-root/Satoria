@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Color32, CornerRadius, FontFamily, FontId, Layout, Pos2, Rect, Sense, Stroke, TextureHandle,
-    Ui, Vec2,
+    Align, Color32, CornerRadius, FontFamily, FontId, Layout, Painter, Pos2, Rect, Sense, Stroke,
+    TextureHandle, Ui, Vec2,
 };
 
 use crate::audio::AudioEngine;
 use crate::cover::{self, CoverKind};
-use crate::icons::{self, Icon};
+use crate::icons::{Icon, IconSet};
 use crate::layout::{self, Breakpoint, LayoutMetrics};
 use crate::library::{self, Library, Track};
 use crate::motion;
@@ -28,6 +28,12 @@ use crate::settings::Settings;
 use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
+
+/// Частота кадров декоративной анимации, когда ничего не играет.
+pub const IDLE_ANIMATION_FPS: f32 = 12.0;
+
+/// Варианты скорости воспроизведения в выпадающем списке.
+pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 /// Что показано в панели библиотеки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +99,10 @@ pub struct SatoriaApp {
     expanded_album: Option<String>,
     /// Контекст egui: нужен для загрузки текстур из фоновых действий.
     ctx: egui::Context,
+    /// Набор иконок интерфейса.
+    icons: IconSet,
+    /// Кэш миниатюр обложек: путь трека → текстура.
+    cover_cache: std::collections::HashMap<String, Option<TextureHandle>>,
     /// Результат фонового сканирования папки.
     scan_result: Option<std::sync::mpsc::Receiver<(Result<(), String>, Library)>>,
     /// Сохранённые настройки и состояние.
@@ -142,6 +152,8 @@ impl SatoriaApp {
             search: String::new(),
             expanded_album: None,
             ctx: cc.egui_ctx.clone(),
+            icons: IconSet::load(&cc.egui_ctx),
+            cover_cache: std::collections::HashMap::new(),
             scan_result: None,
             settings,
             settings_dirty: false,
@@ -316,20 +328,11 @@ impl SatoriaApp {
         self.draw_info_column(ui, info_rect, metrics);
     }
 
-    /// Панель библиотеки: поиск, альбомы, плейлисты, очередь.
+    /// Панель библиотеки: поиск, вкладки-иконки, список блоков с границами.
     fn draw_library_panel(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
         let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            render::corner(12.0),
-            Color32::from_rgba_unmultiplied(
-                palette.surface.r(),
-                palette.surface.g(),
-                palette.surface.b(),
-                0x99,
-            ),
-        );
+        painter.rect_filled(rect, render::corner(12.0), palette.surface);
         painter.rect_stroke(
             rect,
             render::corner(12.0),
@@ -337,44 +340,96 @@ impl SatoriaApp {
             egui::StrokeKind::Inside,
         );
         let inner = rect.shrink(10.0);
+
+        // Поиск.
+        let search_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 26.0));
         {
             let mut column = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(Layout::top_down(Align::Min)),
+                    .max_rect(search_rect)
+                    .layout(Layout::left_to_right(Align::Center)),
             );
+            self.icons.draw(
+                column.painter(),
+                Pos2::new(search_rect.left() + 9.0, search_rect.center().y),
+                15.0,
+                Icon::Search,
+                palette.text_muted,
+            );
+            column.add_space(16.0);
             column.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("поиск по библиотеке")
-                    .desired_width(inner.width()),
+                    .desired_width(inner.width() - 30.0),
             );
-            column.add_space(6.0);
-            column.horizontal(|ui| {
-                for view in LibraryView::ALL {
-                    let selected = self.library_view == view;
-                    let label = egui::RichText::new(view.label())
-                        .font(FontId { size: 12.0, family: FontFamily::Monospace })
-                        .color(if selected {
-                            palette.accent
-                        } else {
-                            palette.text_muted
-                        });
-                    if ui.selectable_label(selected, label).clicked() {
-                        self.library_view = view;
-                    }
-                    ui.add_space(4.0);
-                }
-            });
-            column.add_space(6.0);
-            egui::ScrollArea::vertical()
-                .id_salt("library-scroll")
-                .auto_shrink([false, false])
-                .show(&mut column, |ui| match self.library_view {
-                    LibraryView::Albums => self.draw_albums(ui),
-                    LibraryView::Playlists => self.draw_playlists(ui),
-                    LibraryView::Queue => self.draw_queue(ui),
-                });
         }
+
+        // Вкладки-иконки: альбомы, плейлисты, очередь.
+        let tabs_rect = Rect::from_min_size(
+            Pos2::new(inner.left(), search_rect.max.y + 6.0),
+            Vec2::new(inner.width(), 30.0),
+        );
+        {
+            let mut column = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(tabs_rect)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            let tabs = [
+                (LibraryView::Albums, Icon::Albums),
+                (LibraryView::Playlists, Icon::Playlists),
+                (LibraryView::Queue, Icon::Queue),
+            ];
+            let mut x = tabs_rect.left();
+            for (view, icon) in tabs {
+                let target = Rect::from_min_size(Pos2::new(x, tabs_rect.min.y), Vec2::splat(26.0));
+                let selected = self.library_view == view;
+                let response = column.interact(
+                    target,
+                    column.scope_id().with(format!("tab-{view:?}")),
+                    Sense::click(),
+                );
+                let color = if selected {
+                    palette.accent
+                } else if response.hovered() {
+                    palette.text
+                } else {
+                    palette.text_muted
+                };
+                if selected {
+                    column
+                        .painter()
+                        .rect_filled(target, render::corner(7.0), palette.surface_alt);
+                }
+                self.icons.draw(column.painter(), target.center(), 20.0, icon, color);
+                if response.clicked() {
+                    self.library_view = view;
+                }
+                x += 32.0;
+            }
+        }
+
+        // Список.
+        let list_rect = Rect::from_min_size(
+            Pos2::new(inner.left(), tabs_rect.max.y + 6.0),
+            Vec2::new(
+                inner.width(),
+                (inner.bottom() - tabs_rect.max.y - 6.0).max(40.0),
+            ),
+        );
+        let mut column = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(list_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("library-scroll")
+            .auto_shrink([false, false])
+            .show(&mut column, |ui| match self.library_view {
+                LibraryView::Albums => self.draw_albums(ui),
+                LibraryView::Playlists => self.draw_playlists(ui),
+                LibraryView::Queue => self.draw_queue(ui),
+            });
     }
 
     /// Список альбомов с треками.
@@ -402,16 +457,7 @@ impl SatoriaApp {
         }
         for (name, artist, count) in albums {
             let expanded = self.expanded_album.as_deref() == Some(name.as_str());
-            let header = egui::RichText::new(format!("{name} · {artist} ({count})"))
-                .font(FontId { size: 13.0, family: FontFamily::Proportional })
-                .color(if expanded {
-                    palette.accent
-                } else {
-                    palette.text
-                });
-            if ui.add(egui::Button::new(header).frame(false)).clicked() {
-                self.expanded_album = if expanded { None } else { Some(name.clone()) };
-            }
+            self.album_row(ui, &name, &artist, count, expanded);
             if !expanded {
                 continue;
             }
@@ -422,13 +468,195 @@ impl SatoriaApp {
                 .map(|album| album.tracks.clone())
                 .unwrap_or_default();
             for track in tracks {
-                let label = egui::RichText::new(&track.title)
-                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
-                    .color(palette.text_muted);
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    self.play_track_by_key(&track.key());
-                }
+                self.track_row(ui, &track, false, false);
             }
+        }
+    }
+
+    /// Блок альбома: иконка, название, исполнитель, число треков.
+    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize, expanded: bool) {
+        let palette = self.palette;
+        let height = 42.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let painter = ui.painter();
+        painter.rect_stroke(
+            rect,
+            render::corner(8.0),
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        if response.hovered() {
+            painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
+        }
+        let icon_rect =
+            Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0));
+        self.icons.draw(
+            painter,
+            icon_rect.center(),
+            20.0,
+            Icon::Albums,
+            if expanded {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
+        );
+        let text_x = icon_rect.max.x + 10.0;
+        painter.text(
+            Pos2::new(text_x, rect.top() + 7.0),
+            egui::Align2::LEFT_TOP,
+            name,
+            FontId { size: 12.5, family: FontFamily::Proportional },
+            if expanded {
+                palette.accent
+            } else {
+                palette.text
+            },
+        );
+        let subtitle = if artist.is_empty() {
+            format!("{} {}", count, plural_tracks(count))
+        } else {
+            format!("{artist} · {} {}", count, plural_tracks(count))
+        };
+        painter.text(
+            Pos2::new(text_x, rect.bottom() - 7.0),
+            egui::Align2::LEFT_BOTTOM,
+            subtitle,
+            FontId { size: 10.5, family: FontFamily::Proportional },
+            palette.text_muted,
+        );
+        if response.clicked() {
+            self.expanded_album = if expanded { None } else { Some(name.to_string()) };
+        }
+    }
+
+    /// Строка трека: мини-обложка, название сверху, исполнитель ниже.
+    fn track_row(&mut self, ui: &mut Ui, track: &Track, current: bool, removable: bool) {
+        let palette = self.palette;
+        let height = 50.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let painter = ui.painter();
+        let border = if current {
+            palette.accent
+        } else {
+            palette.border
+        };
+        painter.rect_stroke(
+            rect,
+            render::corner(8.0),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+        if response.hovered() {
+            painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
+        }
+        let cover_size = 34.0;
+        let cover_rect = Rect::from_center_size(
+            Pos2::new(
+                rect.left() + 8.0 + cover_size * 0.5,
+                rect.center().y,
+            ),
+            Vec2::splat(cover_size),
+        );
+        self.mini_cover(painter, cover_rect, track);
+        let text_x = cover_rect.max.x + 10.0;
+        painter.text(
+            Pos2::new(text_x, rect.top() + 9.0),
+            egui::Align2::LEFT_TOP,
+            &track.title,
+            FontId { size: 12.5, family: FontFamily::Proportional },
+            if current {
+                palette.accent
+            } else {
+                palette.text
+            },
+        );
+        if !track.artist.is_empty() {
+            painter.text(
+                Pos2::new(text_x, rect.bottom() - 9.0),
+                egui::Align2::LEFT_BOTTOM,
+                &track.artist,
+                FontId { size: 11.0, family: FontFamily::Proportional },
+                palette.text_muted,
+            );
+        }
+        if removable {
+            let remove_rect = Rect::from_center_size(
+                Pos2::new(rect.right() - 16.0, rect.center().y),
+                Vec2::splat(18.0),
+            );
+            let remove_response = ui.interact(
+                remove_rect,
+                ui.scope_id().with(format!("remove-{}", track.key())),
+                Sense::click(),
+            );
+            painter.text(
+                remove_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                FontId { size: 15.0, family: FontFamily::Proportional },
+                if remove_response.hovered() {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                },
+            );
+            if remove_response.clicked() {
+                self.queue.remove_at(self.queue.items().iter().position(|item| item == &track.key()).unwrap_or(0));
+                return;
+            }
+        }
+        if response.clicked() {
+            self.play_track_by_key(&track.key());
+        }
+    }
+
+    /// Миниатюра обложки трека: обложка или стандартная заглушка.
+    fn mini_cover(&mut self, painter: &Painter, rect: Rect, track: &Track) {
+        let key = track.key();
+        if !self.cover_cache.contains_key(&key) {
+            let ctx = self.ctx.clone();
+            let bytes = match &track.artwork_bytes {
+                Some(bytes) => Some(bytes.clone()),
+                None => track
+                    .artwork_path
+                    .as_ref()
+                    .and_then(|path| std::fs::read(path).ok()),
+            };
+            let texture = bytes
+                .and_then(|bytes| cover::decode_rgba(&bytes).ok())
+                .map(|(rgba, width, height)| {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [width as usize, height as usize],
+                        &rgba,
+                    );
+                    ctx.load_texture(&key, image, egui::TextureOptions::LINEAR)
+                });
+            self.cover_cache.insert(key.clone(), texture);
+        }
+        match self
+            .cover_cache
+            .get(&key)
+            .cloned()
+            .flatten()
+        {
+            Some(texture) => {
+                painter.image(
+                    texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            None => self.icons.draw(
+                painter,
+                rect.center(),
+                rect.width(),
+                Icon::NoCover,
+                self.palette.text_muted,
+            ),
         }
     }
 
@@ -451,39 +679,78 @@ impl SatoriaApp {
                 }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         let items = self.playlists.items.clone();
-        for (index, playlist) in items.iter().enumerate() {
-            ui.horizontal(|ui| {
-                let label = egui::RichText::new(&playlist.name)
-                    .font(FontId { size: 13.0, family: FontFamily::Proportional })
-                    .color(palette.text);
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    let keys = playlist.tracks.clone();
-                    self.queue.set_tracks(keys.clone());
-                    if let Some(first) = keys.first() {
-                        let first = first.clone();
-                        self.play_track_by_key(&first);
-                    }
-                }
-                if ui.small_button("×").clicked() {
-                    self.playlists.remove(index);
-                    let _ = self.playlists.save();
-                }
-            });
-            for key in &playlist.tracks {
-                let title = self
-                    .library
-                    .tracks
-                    .iter()
-                    .find(|track| track.key() == *key)
-                    .map(|track| track.title.clone())
-                    .unwrap_or_else(|| key.clone());
-                let label = egui::RichText::new(&title)
+        if items.is_empty() {
+            ui.label(
+                egui::RichText::new("Плейлистов пока нет")
                     .font(FontId { size: 12.0, family: FontFamily::Proportional })
-                    .color(palette.text_muted);
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    self.play_track_by_key(key);
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        for (index, playlist) in items.iter().enumerate() {
+            let height = 38.0;
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+            let painter = ui.painter();
+            painter.rect_stroke(
+                rect,
+                render::corner(8.0),
+                Stroke::new(1.0, palette.border),
+                egui::StrokeKind::Inside,
+            );
+            if response.hovered() {
+                painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
+            }
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(rect.left() + 18.0, rect.center().y),
+                Vec2::splat(18.0),
+            );
+            self.icons.draw(painter, icon_rect.center(), 18.0, Icon::Playlists, palette.accent);
+            painter.text(
+                Pos2::new(icon_rect.max.x + 10.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &playlist.name,
+                FontId { size: 12.5, family: FontFamily::Proportional },
+                palette.text,
+            );
+            let remove_rect = Rect::from_center_size(
+                Pos2::new(rect.right() - 16.0, rect.center().y),
+                Vec2::splat(18.0),
+            );
+            let remove_response = ui.interact(
+                remove_rect,
+                ui.scope_id().with(format!("playlist-remove-{index}")),
+                Sense::click(),
+            );
+            painter.text(
+                remove_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                FontId { size: 15.0, family: FontFamily::Proportional },
+                if remove_response.hovered() {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                },
+            );
+            if remove_response.clicked() {
+                self.playlists.remove(index);
+                let _ = self.playlists.save();
+                continue;
+            }
+            if response.clicked() {
+                let keys = playlist.tracks.clone();
+                self.queue.set_tracks(keys.clone());
+                if let Some(first) = keys.first() {
+                    let first = first.clone();
+                    self.play_track_by_key(&first);
+                }
+            }
+            for key in &playlist.tracks {
+                if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
+                    self.track_row(ui, &track, false, false);
                 }
             }
         }
@@ -503,28 +770,9 @@ impl SatoriaApp {
             return;
         }
         for (index, key) in items.iter().enumerate() {
-            let title = self
-                .library
-                .tracks
-                .iter()
-                .find(|track| track.key() == *key)
-                .map(|track| track.title.clone())
-                .unwrap_or_else(|| key.clone());
-            let label = egui::RichText::new(&title)
-                .font(FontId { size: 12.0, family: FontFamily::Proportional })
-                .color(if index == position {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                });
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    self.play_track_by_key(key);
-                }
-                if ui.small_button("×").clicked() {
-                    self.queue.remove_at(index);
-                }
-            });
+            if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
+                self.track_row(ui, &track, index == position, true);
+            }
         }
     }
 
@@ -581,7 +829,7 @@ impl SatoriaApp {
         let compact = matches!(metrics.cover_size, size if size < 260.0);
         let info_height = if compact { 96.0 } else { 118.0 };
         let transport_height = if compact { 118.0 } else { 132.0 };
-        let footer_height = 26.0;
+        let footer_height = 34.0;
         let gap = 16.0;
         // Визуализация занимает свободное место колонки: волна — заметный
         // элемент композиции, а не тонкая полоска.
@@ -681,26 +929,32 @@ impl SatoriaApp {
                 Color32::WHITE,
             );
         } else {
-            // Плейсхолдер: диск в кольце — спокойный, без фиктивных данных.
-            let center = rect.center();
-            let radius = rect.width() * 0.22;
-            painter.circle_stroke(center, radius, Stroke::new(1.5, palette.border));
-            painter.circle_filled(center, radius * 0.34, palette.surface_alt);
-            icons::draw(painter, center, radius * 1.2, Icon::Disc, palette.text_muted);
+            // Обложки нет — стандартная заглушка.
+            // Заглушка занимает всю карточку: у неё своя рамка.
+            self.icons.draw(
+                painter,
+                rect.center(),
+                rect.width(),
+                Icon::NoCoverFull,
+                palette.text_muted,
+            );
         }
 
         let glow = if playing { 1.0 } else { 0.45 };
         render::glow_rect(painter, rect, 18.0, palette.accent, glow);
-        // Сегментированный неоновый контур: контур деликатный, с разрывами.
-        render::dashed_outline(
-            painter,
-            rect.shrink(1.0),
-            18.0,
-            palette.accent,
-            1.6,
-            26.0,
-            12.0,
-        );
+        // У заглушки своя рамка — второй контур не нужен.
+        if self.cover_texture.is_some() {
+            // Сегментированный неоновый контур: контур деликатный, с разрывами.
+            render::dashed_outline(
+                painter,
+                rect.shrink(1.0),
+                18.0,
+                palette.accent,
+                1.6,
+                26.0,
+                12.0,
+            );
+        }
     }
 
     /// Блок информации: название, исполнитель, альбом.
@@ -777,17 +1031,23 @@ impl SatoriaApp {
         let inner = panel_rect.shrink(12.0);
         let id = ui.scope_id().with("viz");
         let response = ui.interact(panel_rect, id, Sense::click_and_drag());
-        match self.viz_mode {
-            VizMode::Waveform => {
-                let progress = self.progress_ratio();
-                viz::draw_waveform(painter, inner, &frame, progress, &palette);
-            }
-            VizMode::Spectrum => {
-                let bands = self.quality.spectrum_bands(metrics.spectrum_bands);
-                viz::draw_spectrum(painter, inner, &frame, bands, &palette);
-            }
-            VizMode::Pulse => {
-                viz::draw_pulse(painter, inner, self.elapsed, frame.energy, &palette);
+        // Ничего не играет — звуковая волна прямая: никакой имитации сигнала.
+        let playing = self.engine.state() == PlayerState::Playing;
+        if !playing {
+            viz::draw_flat(painter, inner, &palette);
+        } else {
+            match self.viz_mode {
+                VizMode::Waveform => {
+                    let progress = self.progress_ratio();
+                    viz::draw_waveform(painter, inner, &frame, progress, &palette);
+                }
+                VizMode::Spectrum => {
+                    let bands = self.quality.spectrum_bands(metrics.spectrum_bands);
+                    viz::draw_spectrum(painter, inner, &frame, bands, &palette);
+                }
+                VizMode::Pulse => {
+                    viz::draw_pulse(painter, inner, self.elapsed, frame.energy, &palette);
+                }
             }
         }
 
@@ -850,12 +1110,17 @@ impl SatoriaApp {
 
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_center_size(
                 Pos2::new(center.x - far_offset, center.y),
                 Vec2::splat(far_size),
             ),
             ui.scope_id().with("shuffle"),
-            Icon::Shuffle,
+            if self.queue.is_shuffle() {
+                Icon::ShuffleActive
+            } else {
+                Icon::Shuffle
+            },
             far_size,
             &palette,
             self.queue.is_shuffle(),
@@ -866,6 +1131,7 @@ impl SatoriaApp {
         }
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_center_size(
                 Pos2::new(center.x - side_offset, center.y),
                 Vec2::splat(side_size),
@@ -884,6 +1150,7 @@ impl SatoriaApp {
         }
         if play_at(
             ui,
+            &self.icons,
             Rect::from_center_size(center, Vec2::splat(play_size)),
             ui.scope_id().with("play"),
             playing,
@@ -896,6 +1163,7 @@ impl SatoriaApp {
         }
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_center_size(
                 Pos2::new(center.x + side_offset, center.y),
                 Vec2::splat(side_size),
@@ -914,12 +1182,17 @@ impl SatoriaApp {
         }
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_center_size(
                 Pos2::new(center.x + far_offset, center.y),
                 Vec2::splat(far_size),
             ),
             ui.scope_id().with("repeat"),
-            Icon::Repeat,
+            match self.queue.repeat() {
+                RepeatMode::Off => Icon::RepeatOff,
+                RepeatMode::One => Icon::RepeatOne,
+                RepeatMode::All => Icon::RepeatAll,
+            },
             far_size,
             &palette,
             self.queue.repeat() != RepeatMode::Off,
@@ -930,23 +1203,30 @@ impl SatoriaApp {
             self.status = Some(mode.label().to_string());
         }
 
-        // Второй ряд: громкость и скорость — группой по центру колонки.
+        // Второй ряд: громкость (свой ползунок) и скорость (список вариантов).
         let volume_row = Rect::from_min_size(
             Pos2::new(rect.left(), rect.top() + row_height),
             Vec2::new(rect.width(), 26.0),
         );
-        let slider_width = if metrics.show_speed_control { 150.0 } else { 220.0 };
+        let slider_width = if metrics.show_speed_control { 160.0 } else { 240.0 };
         let speed_width = if metrics.show_speed_control { 150.0 } else { 0.0 };
-        let group_width = 24.0 + 8.0 + slider_width
-            + if metrics.show_speed_control { 20.0 + speed_width } else { 0.0 };
+        let group_width = 24.0 + 10.0 + slider_width
+            + if metrics.show_speed_control { 18.0 + speed_width } else { 0.0 };
         let group_x = volume_row.center().x - group_width * 0.5;
-        let mut volume = self.engine.volume();
-        let muted = volume <= 0.001;
+        let muted = self.engine.volume() <= 0.001;
+        let volume_icon = if muted {
+            Icon::VolumeMuted
+        } else if self.engine.volume() < 0.5 {
+            Icon::VolumeLow
+        } else {
+            Icon::VolumeHigh
+        };
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_min_size(Pos2::new(group_x, volume_row.min.y), Vec2::splat(24.0)),
             ui.scope_id().with("mute"),
-            if muted { Icon::VolumeMuted } else { Icon::Volume },
+            volume_icon,
             24.0,
             &palette,
             muted,
@@ -954,25 +1234,21 @@ impl SatoriaApp {
         .clicked()
         {
             self.engine.set_volume(if muted { 0.8 } else { 0.0 });
+            self.settings_dirty = true;
         }
         let slider_rect = Rect::from_min_size(
-            Pos2::new(group_x + 32.0, volume_row.min.y),
-            Vec2::new(slider_width, 24.0),
+            Pos2::new(group_x + 34.0, volume_row.center().y - 7.0),
+            Vec2::new(slider_width, 14.0),
         );
-        {
-            let mut row_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(slider_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            row_ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false));
-        }
+        let mut volume = self.engine.volume();
+        volume_slider(ui, slider_rect, &mut volume, &palette);
         self.engine.set_volume(volume);
+        self.settings_dirty = true;
 
         if metrics.show_speed_control {
             let speed_rect = Rect::from_min_size(
-                Pos2::new(slider_rect.max.x + 20.0, volume_row.min.y),
-                Vec2::new(150.0, 24.0),
+                Pos2::new(slider_rect.max.x + 18.0, volume_row.min.y),
+                Vec2::new(speed_width, 24.0),
             );
             let mut speed = self.engine.speed();
             let mut changed = false;
@@ -982,24 +1258,23 @@ impl SatoriaApp {
                         .max_rect(speed_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                changed = row_ui
-                    .add(
-                        egui::Slider::new(&mut speed, 0.5..=2.0)
-                            .text("")
-                            .show_value(false),
-                    )
-                    .changed();
+                egui::ComboBox::from_id_salt("speed")
+                    .selected_text(format!("скорость {:.2}×", speed))
+                    .width(speed_width)
+                    .show_ui(&mut row_ui, |ui| {
+                        for option in SPEED_OPTIONS {
+                            if ui
+                                .selectable_value(&mut speed, option, format!("{option:.2}×"))
+                                .clicked()
+                            {
+                                changed = true;
+                            }
+                        }
+                    });
             }
-            let painter = ui.painter();
-            painter.text(
-                Pos2::new(speed_rect.max.x + 10.0, volume_row.center().y),
-                egui::Align2::LEFT_CENTER,
-                format!("скорость {:.2}", speed),
-                FontId { size: 11.0, family: FontFamily::Monospace },
-                palette.text_muted,
-            );
             if changed {
                 self.engine.set_speed(speed);
+                self.settings_dirty = true;
             }
         }
 
@@ -1011,9 +1286,9 @@ impl SatoriaApp {
         let mode_size = 26.0;
         let mode_gap = 8.0;
         let modes = [
-            (Icon::Wave, VizMode::Waveform),
-            (Icon::Spectrum, VizMode::Spectrum),
-            (Icon::Pulse, VizMode::Pulse),
+            (Icon::VizWave, VizMode::Waveform),
+            (Icon::VizSpectrum, VizMode::Spectrum),
+            (Icon::VizPulse, VizMode::Pulse),
         ];
         let total = modes.len() as f32 * mode_size + (modes.len() as f32 - 1.0) * mode_gap + 34.0;
         let mut x = mode_row.center().x - total * 0.5;
@@ -1021,6 +1296,7 @@ impl SatoriaApp {
             let target = Rect::from_min_size(Pos2::new(x, mode_row.min.y), Vec2::splat(mode_size));
             if icon_at(
                 ui,
+                &self.icons,
                 target,
                 ui.scope_id().with(format!("viz-mode-{index}")),
                 icon,
@@ -1036,9 +1312,10 @@ impl SatoriaApp {
         }
         if icon_at(
             ui,
+            &self.icons,
             Rect::from_min_size(Pos2::new(x + 8.0, mode_row.min.y), Vec2::splat(mode_size)),
             ui.scope_id().with("theme"),
-            Icon::Palette,
+            Icon::Theme,
             mode_size,
             &palette,
             self.theme_from_cover,
@@ -1054,45 +1331,110 @@ impl SatoriaApp {
         }
     }
 
-    /// Нижняя строка: статус, настройки, открытие файла.
+    /// Нижняя строка: статус, путь к файлу, кнопки.
+    ///
+    /// Зоны считаются от правого края, поэтому элементы не наезжают друг на
+    /// друга: иконки справа, поле пути рядом с ними, статус — на оставшемся
+    /// месте.
     fn draw_footer(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
-        let painter = ui.painter();
-        let message = self
-            .status
-            .clone()
-            .or_else(|| self.engine.error().map(|e| e.to_string()));
-        if let Some(message) = message {
-            let status_rect = Rect::from_min_size(
-                Pos2::new(rect.left() + 4.0, rect.center().y - 12.0),
-                Vec2::new((rect.width() - 420.0).max(80.0), 24.0),
-            );
-            painter.text(
-                status_rect.left_top(),
-                egui::Align2::LEFT_TOP,
-                message,
-                FontId::proportional(12.0),
-                palette.accent_secondary,
-            );
-        } else if let Some(device) = self.engine.device_name() {
-            painter.text(
-                Pos2::new(rect.left() + 4.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                format!("устройство: {device}"),
-                FontId { size: 11.0, family: FontFamily::Monospace },
-                palette.text_muted,
-            );
-        }
-        let button_size = 24.0;
-        let folder_rect = Rect::from_min_size(
-            Pos2::new(rect.right() - button_size - 4.0, rect.center().y - button_size * 0.5),
-            Vec2::splat(button_size),
+        let painter = ui.painter().clone();
+        let button_size = 26.0;
+        let gap = 6.0;
+        let icon_y = rect.center().y - button_size * 0.5;
+
+        // Иконки справа: полный экран, настройки, открыть файл, добавить папку.
+        let mut icon_x = rect.right() - 4.0 - button_size;
+        let fullscreen_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
+        icon_x -= button_size + gap;
+        let settings_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
+        icon_x -= button_size + gap;
+        let open_file_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
+        icon_x -= button_size + gap;
+        let add_folder_rect = Rect::from_min_size(Pos2::new(icon_x, icon_y), Vec2::splat(button_size));
+
+        // Ручной ввод пути и кнопка «Открыть» — левее иконок.
+        let open_button_width = 70.0;
+        let input_width = 210.0;
+        let open_rect = Rect::from_min_size(
+            Pos2::new(
+                add_folder_rect.left() - 10.0 - open_button_width,
+                rect.center().y - 12.0,
+            ),
+            Vec2::new(open_button_width, 24.0),
         );
-        // Ручной ввод пути — запасной путь, если системный диалог недоступен.
         let input_rect = Rect::from_min_size(
-            Pos2::new(folder_rect.left() - 300.0, rect.center().y - 12.0),
-            Vec2::new(220.0, 24.0),
+            Pos2::new(open_rect.left() - 8.0 - input_width, rect.center().y - 12.0),
+            Vec2::new(input_width, 24.0),
         );
+        // Статус занимает всё, что осталось слева.
+        let status_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 4.0, rect.center().y - 12.0),
+            Vec2::new((input_rect.left() - rect.left() - 12.0).max(40.0), 24.0),
+        );
+
+        if icon_at(
+            ui,
+            &self.icons,
+            add_folder_rect,
+            ui.scope_id().with("add-folder"),
+            Icon::AddFolder,
+            button_size,
+            &palette,
+            false,
+        )
+        .clicked()
+        {
+            self.open_folder_dialog();
+        }
+        if icon_at(
+            ui,
+            &self.icons,
+            open_file_rect,
+            ui.scope_id().with("open-file"),
+            Icon::OpenFile,
+            button_size,
+            &palette,
+            false,
+        )
+        .clicked()
+        {
+            self.open_file_dialog();
+        }
+        if icon_at(
+            ui,
+            &self.icons,
+            settings_rect,
+            ui.scope_id().with("settings"),
+            Icon::Settings,
+            button_size,
+            &palette,
+            self.show_settings,
+        )
+        .clicked()
+        {
+            self.show_settings = !self.show_settings;
+        }
+        if icon_at(
+            ui,
+            &self.icons,
+            fullscreen_rect,
+            ui.scope_id().with("fullscreen"),
+            if self.fullscreen {
+                Icon::FullscreenExit
+            } else {
+                Icon::Fullscreen
+            },
+            button_size,
+            &palette,
+            self.fullscreen,
+        )
+        .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.toggle_fullscreen(&ctx);
+        }
+
         {
             let mut input_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -1101,17 +1443,12 @@ impl SatoriaApp {
             );
             input_ui.add(
                 egui::TextEdit::singleline(&mut self.manual_path)
-                    .hint_text("путь к файлу")
-                    .desired_width(220.0),
+                    .hint_text("путь к файлу или папке")
+                    .desired_width(input_width - 8.0),
             );
         }
-        let open_rect = Rect::from_min_size(
-            Pos2::new(input_rect.left() - 74.0, rect.center().y - 12.0),
-            Vec2::new(68.0, 24.0),
-        );
-        let open_id = ui.scope_id().with("open-manual");
-        let open_response = ui.interact(open_rect, open_id, Sense::click());
-        let painter = ui.painter();
+
+        let open_response = ui.interact(open_rect, ui.scope_id().with("open-manual"), Sense::click());
         if open_response.hovered() {
             painter.rect_filled(open_rect, CornerRadius::same(6), palette.surface_alt);
         }
@@ -1141,67 +1478,30 @@ impl SatoriaApp {
                 }
             }
         }
-        if icon_at(ui, folder_rect, ui.scope_id().with("open"), Icon::Folder, button_size, &palette, false)
-            .clicked()
-        {
-            self.open_folder_dialog();
-        }
-        let settings_rect = Rect::from_min_size(
-            Pos2::new(folder_rect.left() - 86.0, rect.center().y - 12.0),
-            Vec2::new(82.0, 24.0),
-        );
-        let fullscreen_rect = Rect::from_min_size(
-            Pos2::new(settings_rect.left() - 122.0, rect.center().y - 12.0),
-            Vec2::new(118.0, 24.0),
-        );
-        let fullscreen_id = ui.scope_id().with("fullscreen");
-        let fullscreen_response = ui.interact(fullscreen_rect, fullscreen_id, Sense::click());
-        let painter = ui.painter();
-        if fullscreen_response.hovered() {
-            painter.rect_filled(fullscreen_rect, CornerRadius::same(6), palette.surface_alt);
-        }
-        painter.rect_stroke(
-            fullscreen_rect,
-            CornerRadius::same(6),
-            Stroke::new(1.0, palette.border),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            fullscreen_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Полный экран",
-            FontId::proportional(12.0),
-            palette.text_muted,
-        );
-        if fullscreen_response.clicked() {
-            let ctx = ui.ctx().clone();
-            self.toggle_fullscreen(&ctx);
-        }
-        let settings_id = ui.scope_id().with("settings");
-        let settings_response = ui.interact(settings_rect, settings_id, Sense::click());
-        let painter = ui.painter();
-        if settings_response.hovered() {
-            painter.rect_filled(
-                settings_rect,
-                CornerRadius::same(6),
-                palette.surface_alt,
+
+        // Статус: обрезан по своей зоне, чтобы не наезжать на поле пути.
+        let message = self
+            .status
+            .clone()
+            .or_else(|| self.engine.error().map(|e| e.to_string()));
+        let mut clipped = painter.clone();
+        clipped.set_clip_rect(status_rect);
+        if let Some(message) = message {
+            clipped.text(
+                status_rect.left_top(),
+                egui::Align2::LEFT_TOP,
+                message,
+                FontId::proportional(12.0),
+                palette.accent_secondary,
             );
-        }
-        painter.rect_stroke(
-            settings_rect,
-            CornerRadius::same(6),
-            Stroke::new(1.0, palette.border),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            settings_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Настройки",
-            FontId::proportional(12.0),
-            palette.text_muted,
-        );
-        if settings_response.clicked() {
-            self.show_settings = !self.show_settings;
+        } else if let Some(device) = self.engine.device_name() {
+            clipped.text(
+                status_rect.left_top(),
+                egui::Align2::LEFT_TOP,
+                format!("устройство: {device}"),
+                FontId { size: 11.0, family: FontFamily::Monospace },
+                palette.text_muted,
+            );
         }
         if self.show_settings {
             self.draw_settings(ui);
@@ -1434,11 +1734,16 @@ impl eframe::App for SatoriaApp {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.draw_main(ui));
 
-        // Лёгкость: перерисовка только когда что-то меняется.
-        if self.engine.state() == PlayerState::Playing && !self.reduce_motion {
-            let interval = Duration::from_secs_f32(1.0 / self.quality.target_fps());
-            ui.ctx().request_repaint_after(interval);
-        }
+        // Декоративный слой анимируется сам: таймер не зависит от курсора.
+        // При воспроизведении частота кадров берётся из качества, в простое
+        // тик редкий — движение есть, а нагрузка на GPU остаётся небольшой.
+        let fps = if self.engine.state() == PlayerState::Playing {
+            self.quality.target_fps()
+        } else {
+            IDLE_ANIMATION_FPS
+        };
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         self.save_settings(false);
     }
 }
@@ -1449,9 +1754,64 @@ impl Drop for SatoriaApp {
     }
 }
 
+
+/// Тонкий ползунок громкости: линия, заполненная часть и круглый бегунок.
+///
+/// Ползунок нарисован вручную: стандартный виджет слишком «объёмный»
+/// для этого интерфейса. Заполненная часть — акцентом, хвост — приглушённым.
+fn volume_slider(ui: &mut Ui, rect: Rect, value: &mut f32, palette: &Palette) -> egui::Response {
+    let painter = ui.painter();
+    let id = ui.scope_id().with("volume-slider");
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let knob_radius = 6.0;
+    let usable = (rect.width() - knob_radius * 2.0).max(1.0);
+    let mut ratio = value.clamp(0.0, 1.0);
+    if response.clicked() || response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            ratio = ((pointer.x - rect.left() - knob_radius) / usable).clamp(0.0, 1.0);
+            *value = ratio;
+        }
+    }
+    let y = rect.center().y;
+    let left = rect.left() + knob_radius;
+    let right = rect.right() - knob_radius;
+    // Хвост ползунка — приглушённый, заполненная часть — акцентом.
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(right - left, 2.0)),
+        CornerRadius::same(1),
+        palette.border,
+    );
+    let filled = left + (right - left) * ratio;
+    if filled > left {
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(left, y - 1.0), Vec2::new(filled - left, 2.0)),
+            CornerRadius::same(1),
+            palette.accent,
+        );
+    }
+    // Бегунок: круг, который тянут мышью.
+    let knob = Pos2::new(filled, y);
+    if response.dragged() {
+        painter.circle_filled(knob, knob_radius + 3.0, palette.accent.gamma_multiply(0.25));
+    }
+    painter.circle_filled(knob, knob_radius, palette.text);
+    painter.circle_stroke(knob, knob_radius, Stroke::new(1.0, palette.accent));
+    response
+}
+
+/// Правильное окончание слова «трек» для числа.
+fn plural_tracks(count: usize) -> &'static str {
+    match count % 10 {
+        1 if count % 100 != 11 => "трек",
+        2..=4 if count % 100 < 10 || count % 100 >= 20 => "трека",
+        _ => "треков",
+    }
+}
+
 /// Кнопка-иконка в заданном прямоугольнике.
 fn icon_at(
     ui: &mut Ui,
+    icons: &IconSet,
     rect: Rect,
     id: egui::Id,
     icon: Icon,
@@ -1471,13 +1831,14 @@ fn icon_at(
     if active || response.hovered() {
         painter.circle_filled(rect.center(), size * 0.5, palette.surface_alt);
     }
-    icons::draw(painter, rect.center(), size * 0.48, icon, color);
+    icons.draw(painter, rect.center(), size * 0.48, icon, color);
     response
 }
 
 /// Кнопка воспроизведения: крупный круг с акцентом.
 fn play_at(
     ui: &mut Ui,
+    icons: &IconSet,
     rect: Rect,
     id: egui::Id,
     playing: bool,
@@ -1496,7 +1857,7 @@ fn play_at(
         size * 0.44,
         Stroke::new(1.4, palette.accent),
     );
-    icons::draw(
+    icons.draw(
         painter,
         rect.center(),
         size * 0.34,
@@ -1559,6 +1920,22 @@ pub fn format_time(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_word_is_pluralized() {
+        assert_eq!(plural_tracks(1), "трек");
+        assert_eq!(plural_tracks(2), "трека");
+        assert_eq!(plural_tracks(5), "треков");
+        assert_eq!(plural_tracks(11), "треков");
+        assert_eq!(plural_tracks(21), "трек");
+    }
+
+    #[test]
+    fn speed_options_cover_the_agreed_range() {
+        assert_eq!(SPEED_OPTIONS.first(), Some(&0.5));
+        assert_eq!(SPEED_OPTIONS.last(), Some(&2.0));
+        assert!(SPEED_OPTIONS.contains(&1.0));
+    }
 
     #[test]
     fn time_is_formatted_as_minutes_and_seconds() {

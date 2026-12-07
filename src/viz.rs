@@ -8,6 +8,17 @@ use egui::{Color32, Painter, Rect, Stroke, Vec2};
 use crate::audio::analysis::AnalysisFrame;
 use crate::theme::Palette;
 
+/// Прямая линия: сигнала нет — волна ровная.
+pub fn draw_flat(painter: &Painter, rect: Rect, palette: &Palette) {
+    painter.line_segment(
+        [
+            egui::Pos2::new(rect.left(), rect.center().y),
+            egui::Pos2::new(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.2, palette.text_muted.gamma_multiply(0.45)),
+    );
+}
+
 /// Форма волны: тонкие вертикальные линии, пройденная часть — акцентом.
 pub fn draw_waveform(
     painter: &Painter,

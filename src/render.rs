@@ -240,14 +240,14 @@ pub fn wave_band(painter: &Painter, rect: Rect, color: Color32, phase: f32, ampl
     fill.push(Pos2::new(rect.left(), rect.bottom()));
     painter.add(Shape::convex_polygon(
         fill,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x1F),
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x14),
         Stroke::NONE,
     ));
     // Тонкая линия по гребню волны — читаемый силуэт вместо пятна.
     for pair in points.windows(2) {
         painter.line_segment(
             [pair[0], pair[1]],
-            Stroke::new(1.2, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x8C)),
+            Stroke::new(1.1, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0x66)),
         );
     }
 }

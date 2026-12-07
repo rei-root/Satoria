@@ -10,6 +10,9 @@ use std::time::Duration;
 use crate::audio::decode;
 use crate::cover::{self, CoverKind};
 
+/// Предел памяти под встроенные обложки при сканировании, байт.
+pub const ARTWORK_BUDGET: usize = 64 * 1024 * 1024;
+
 /// Расширения файлов, которые считаются музыкой.
 pub const AUDIO_EXTENSIONS: [&str; 8] = ["mp3", "flac", "ogg", "oga", "m4a", "aac", "wav", "opus"];
 
@@ -30,6 +33,10 @@ pub struct Track {
     pub duration: Duration,
     /// Откуда взята обложка трека.
     pub artwork: Option<CoverKind>,
+    /// Байты встроенной обложки (если она встроена).
+    pub artwork_bytes: Option<Vec<u8>>,
+    /// Путь к файлу обложки рядом с альбомом.
+    pub artwork_path: Option<PathBuf>,
 }
 
 impl Track {
@@ -57,6 +64,8 @@ impl Track {
             track_number: None,
             duration: Duration::ZERO,
             artwork: None,
+            artwork_bytes: None,
+            artwork_path: None,
         }
     }
 }
@@ -178,6 +187,9 @@ pub fn scan_folder(folder: &Path, library: &mut Library) -> Result<(), String> {
     }
     let mut walker = ignore::WalkBuilder::new(folder);
     walker.hidden(true).git_ignore(true).parents(false);
+    // Бюджет памяти на встроенные обложки: библиотека не должна раздувать
+    // расход память картинками.
+    let mut artwork_budget = ARTWORK_BUDGET;
     for entry in walker.build() {
         let entry = match entry {
             Ok(entry) => entry,
@@ -194,7 +206,16 @@ pub fn scan_folder(folder: &Path, library: &mut Library) -> Result<(), String> {
             continue;
         }
         match read_track(path) {
-            Ok(track) => library.tracks.push(track),
+            Ok(mut track) => {
+                if let Some(bytes) = &track.artwork_bytes {
+                    if artwork_budget > bytes.len() {
+                        artwork_budget -= bytes.len();
+                    } else {
+                        track.artwork_bytes = None;
+                    }
+                }
+                library.tracks.push(track);
+            }
             Err(reason) => library.skipped.push((path.to_path_buf(), reason)),
         }
     }
@@ -223,6 +244,11 @@ pub fn read_track(path: &Path) -> Result<Track, String> {
     let album_dir = path.parent().map(Path::to_path_buf);
     let resolution = cover::resolve(info.artwork.clone(), album_dir.as_deref());
     track.artwork = Some(resolution.kind);
+    track.artwork_path = resolution.path.clone();
+    track.artwork_bytes = match resolution.kind {
+        CoverKind::Embedded => resolution.bytes.clone(),
+        _ => None,
+    };
     Ok(track)
 }
 

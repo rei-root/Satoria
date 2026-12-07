@@ -16,7 +16,7 @@ ICONDIR ?= $(DATADIR)/icons/hicolor/scalable/apps
 CARGO ?= cargo
 BIN := target/release/satoria
 
-.PHONY: all build release test lint fmt check install install-user uninstall clean
+.PHONY: all build release test lint fmt check icons install install-user uninstall clean
 
 all: release
 
@@ -38,6 +38,16 @@ lint:
 # Полная проверка задачи: сборка, тесты, headless-проверки, install-цели.
 check: release
 	bash bin/check-visual-core.sh
+
+# Пересобрать растр иконок из исходных SVG.
+# Нужен ImageMagick; в сборку приложения он не входит — растр уже в репозитории.
+icons:
+	@mkdir -p assets/icons/png
+	@for file in assets/icons/svg/*.svg; do \
+		name=$$(basename "$$file" .svg); \
+		magick -background none "$$file" -resize 96x96 "assets/icons/png/$$name.png"; \
+	done
+	@echo "иконки пересобраны: assets/icons/png"
 
 install: release
 	install -d $(DESTDIR)$(BINDIR)
