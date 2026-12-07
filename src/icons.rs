@@ -127,12 +127,12 @@ const ICONS: &[IconEntry] = &[
     (
         Icon::NoCover,
         include_bytes!("../assets/icons/png/satoria_no_cover-mini.png"),
-        true,
+        false,
     ),
     (
         Icon::NoCoverFull,
         include_bytes!("../assets/icons/png/satoria_no_cover.png"),
-        true,
+        false,
     ),
 ];
 
@@ -173,6 +173,26 @@ impl IconSet {
     /// `tint` — цвет одноцветной иконки; иконки со своим цветом рисуются
     /// как есть.
     pub fn draw(&self, painter: &Painter, center: Pos2, size: f32, icon: Icon, tint: Color32) {
+        self.draw_region(
+            painter,
+            center,
+            Vec2::splat(size),
+            icon,
+            tint,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+        );
+    }
+
+    /// Нарисовать фрагмент иконки: `uv` задаёт, какую часть текстуры взять.
+    pub fn draw_region(
+        &self,
+        painter: &Painter,
+        center: Pos2,
+        size: Vec2,
+        icon: Icon,
+        tint: Color32,
+        uv: egui::Rect,
+    ) {
         let Some((_, texture)) = self.textures.iter().find(|(item, _)| *item == icon) else {
             return;
         };
@@ -182,14 +202,12 @@ impl IconSet {
             .map(|(_, _, fixed)| *fixed)
             .unwrap_or(false);
         let color = if fixed { Color32::WHITE } else { tint };
-        let half = size * 0.5;
         painter.image(
             texture.id(),
-            Rect::from_center_size(center, Vec2::splat(size)),
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+            Rect::from_center_size(center, size),
+            uv,
             color,
         );
-        let _ = half;
     }
 }
 

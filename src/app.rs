@@ -650,13 +650,21 @@ impl SatoriaApp {
                     Color32::WHITE,
                 );
             }
-            None => self.icons.draw(
-                painter,
-                rect.center(),
-                rect.width(),
-                Icon::NoCover,
-                self.palette.text_muted,
-            ),
+            None => {
+                // В мини-версии ноты лежит в углу плитки — рисуем только сам
+                // глиф, по центру ячейки, цветом акцента.
+                self.icons.draw_region(
+                    painter,
+                    rect.center(),
+                    Vec2::new(rect.width() * 0.54, rect.width() * 0.76),
+                    Icon::NoCover,
+                    self.palette.accent,
+                    egui::Rect::from_min_max(
+                        egui::Pos2::new(0.27, 0.25),
+                        egui::Pos2::new(0.67, 0.79),
+                    ),
+                );
+            }
         }
     }
 
@@ -936,7 +944,7 @@ impl SatoriaApp {
                 rect.center(),
                 rect.width(),
                 Icon::NoCoverFull,
-                palette.text_muted,
+                palette.accent,
             );
         }
 
@@ -1769,6 +1777,14 @@ fn volume_slider(ui: &mut Ui, rect: Rect, value: &mut f32, palette: &Palette) ->
     if response.clicked() || response.dragged() {
         if let Some(pointer) = response.interact_pointer_pos() {
             ratio = ((pointer.x - rect.left() - knob_radius) / usable).clamp(0.0, 1.0);
+            *value = ratio;
+        }
+    }
+    // Колесо мыши над ползунком меняет громкость шагом 5%.
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        if scroll.abs() > f32::EPSILON {
+            ratio = (ratio + scroll.signum() * 0.05).clamp(0.0, 1.0);
             *value = ratio;
         }
     }
