@@ -2349,6 +2349,23 @@ fn timeline_slider(ui: &mut Ui, rect: Rect, ratio: &mut f32, palette: &Palette) 
     response
 }
 
+/// Сколько пунктов прокрутки в одном щелчке колеса.
+///
+/// Это `line_scroll_speed` из egui: на нативной платформе один щелчок
+/// приходит как 40 пунктов сглаженной прокрутки.
+pub const VOLUME_WHEEL_NOTCH_POINTS: f32 = 40.0;
+
+/// Громкость за один щелчок колеса: 2 % — ощутимо мягче прежних 5 %, и
+/// громкость спокойно доходит до краёв.
+pub const VOLUME_WHEEL_NOTCH_STEP: f32 = 0.02;
+
+/// Громкость, добавляемая одним пунктом прокрутки колеса.
+pub const VOLUME_WHEEL_STEP: f32 = VOLUME_WHEEL_NOTCH_STEP / VOLUME_WHEEL_NOTCH_POINTS;
+
+/// Не больше этого за одно событие: резкий флик по трекпаду не должен
+/// ронять громкость сразу на половину.
+pub const VOLUME_WHEEL_MAX_STEP: f32 = 0.1;
+
 /// Тонкий ползунок громкости: линия, заполненная часть и круглый бегунок.
 ///
 /// Ползунок нарисован вручную: стандартный виджет слишком «объёмный»
@@ -2366,11 +2383,20 @@ fn volume_slider(ui: &mut Ui, rect: Rect, value: &mut f32, palette: &Palette) ->
             *value = ratio;
         }
     }
-    // Колесо мыши над ползунком меняет громкость шагом 5%.
+    // Колесо мыши над ползунком меняет громкость пропорционально прокрутке.
+    //
+    // Сглаженная прокрутка egui живёт несколько кадров: один щелчок колеса
+    // приходит как затухающая серия значений. Поэтому шаг «по знаку» бьёт по
+    // громкости много раз за один щелчок, а шаг «по величине» считает всю
+    // серию ровно один раз.
     if response.hovered() {
         let scroll = ui.input(|input| input.smooth_scroll_delta.y);
         if scroll.abs() > f32::EPSILON {
-            ratio = (ratio + scroll.signum() * 0.05).clamp(0.0, 1.0);
+            let change = (scroll * VOLUME_WHEEL_STEP).clamp(
+                -VOLUME_WHEEL_MAX_STEP,
+                VOLUME_WHEEL_MAX_STEP,
+            );
+            ratio = (ratio + change).clamp(0.0, 1.0);
             *value = ratio;
         }
     }
@@ -2594,6 +2620,25 @@ mod tests {
         let layout = footer_layout(rect, 26.0, 6.0);
         assert!(layout.path_input.right() <= layout.open_button.left() + 0.01);
         assert!(layout.open_button.right() <= layout.icons.left() + 0.01);
+    }
+
+    #[test]
+    fn volume_wheel_step_is_proportional_and_soft() {
+        // Один щелчок колеса — 40 пунктов сглаженной прокрутки egui.
+        let notch = VOLUME_WHEEL_NOTCH_POINTS * VOLUME_WHEEL_STEP;
+        assert!(
+            (notch - VOLUME_WHEEL_NOTCH_STEP).abs() < 1e-6,
+            "щелчок колеса должен давать {VOLUME_WHEEL_NOTCH_STEP}, а не {notch}"
+        );
+        assert!(notch < 0.05, "щелчок колеса должен быть мягким: {notch}");
+        // Шаг пропорционален прокрутке: вдвое больше прокрутки — вдвое больше шаг.
+        let double = 2.0 * VOLUME_WHEEL_NOTCH_POINTS * VOLUME_WHEEL_STEP;
+        assert!((double - 2.0 * notch).abs() < 1e-6);
+        // За одно событие громкость не прыгает: резкий флик по трекпаду
+        // не должен ронять её сразу на половину.
+        assert!(VOLUME_WHEEL_MAX_STEP <= 0.1);
+        // До краёв громкость доходит за много щелчков, а не за один.
+        assert!((1.0 / notch).ceil() >= 20.0);
     }
 
     #[test]
