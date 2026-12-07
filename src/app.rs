@@ -603,8 +603,7 @@ impl SatoriaApp {
         // Кнопка «назад» и заголовок альбома.
         let (back_rect, back) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
-        let mut clipped = ui.painter().clone();
-        clipped.set_clip_rect(back_rect);
+        let clipped = ui.painter().with_clip_rect(back_rect);
         let back_color = if back.hovered() {
             palette.accent
         } else {
@@ -632,8 +631,7 @@ impl SatoriaApp {
             format!("{artist} · {} {}", tracks.len(), plural_tracks(tracks.len()))
         };
         let title_text = format!("{name} · {subtitle}");
-        let mut clipped = ui.painter().clone();
-        clipped.set_clip_rect(title_rect);
+        let clipped = ui.painter().with_clip_rect(title_rect);
         clipped.text(
             title_rect.left_top(),
             egui::Align2::LEFT_TOP,
@@ -642,16 +640,11 @@ impl SatoriaApp {
             palette.text_muted,
         );
 
-        let list_rect = Rect::from_min_size(
-            Pos2::new(title_rect.left(), title_rect.bottom() + 4.0),
-            Vec2::new(title_rect.width(), 320.0),
-        );        let mut column = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(list_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
+        // Треки идут прямо в списке: прокрутка работает по всей панели, а
+        // строки обрезаются её видимой областью.
+        ui.add_space(4.0);
         for track in tracks {
-            self.track_row(&mut column, &track, false, false);
+            self.track_row(ui, &track, false, false);
         }
     }
 
@@ -864,12 +857,14 @@ impl SatoriaApp {
         }
         let galley = painter.layout(text.to_string(), font, color, f32::INFINITY);
         let width = galley.size().x;
+        // Обрезка — пересечением с видимой областью: строка, уехавшая вверх
+        // при быстрой прокрутке, не рисуется над поиском и вкладками.
         if width <= rect.width() {
-            painter.galley(rect.left_top(), galley, color);
+            let clipped = row_painter(painter, rect);
+            clipped.galley(rect.left_top(), galley, color);
             return;
         }
-        let mut clipped = painter.clone();
-        clipped.set_clip_rect(rect);
+        let clipped = row_painter(painter, rect);
         if !hovered {
             // Без наведения текст просто обрезан.
             clipped.galley(rect.left_top(), galley, color);
@@ -1213,8 +1208,7 @@ impl SatoriaApp {
         );
         let galley = painter.layout(shown, font, palette.accent_secondary, f32::INFINITY);
         let x = inner.center().x - galley.size().x * 0.5;
-        let mut clipped = painter.clone();
-        clipped.set_clip_rect(inner);
+        let clipped = painter.with_clip_rect(inner);
         clipped.galley(Pos2::new(x, inner.top()), galley, palette.accent_secondary);
     }
 
@@ -1260,8 +1254,7 @@ impl SatoriaApp {
         render::panel(painter, rect, 18.0, &palette);
         if let Some(texture) = &self.cover_texture {
             let inner = rect.shrink(2.0);
-            let mut clipped = painter.clone();
-            clipped.set_clip_rect(inner);
+            let clipped = painter.with_clip_rect(inner);
             clipped.image(
                 texture.id(),
                 inner,
@@ -1841,8 +1834,7 @@ impl SatoriaApp {
         }
 
         // Устройство вывода: в футере, в своей зоне слева.
-        let mut clipped = painter.clone();
-        clipped.set_clip_rect(status_rect);
+        let clipped = painter.with_clip_rect(status_rect);
         if let Some(device) = self.engine.device_name() {
             clipped.text(
                 status_rect.left_top(),
@@ -2104,6 +2096,7 @@ impl eframe::App for SatoriaApp {
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
             self.particles.update(self.motion_time, rect, energy, self.motion.tempo);
+            self.backdrop.update(self.motion_time, rect);
         }
 
         if let Some(path) = self.pending_file.take() {
@@ -2412,6 +2405,25 @@ pub fn format_time(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_text_is_clipped_by_the_visible_area() {
+        // Строка, уехавшая вверх при быстрой прокрутке, не должна
+        // рисоваться над списком: обрезка пересекается с видимой областью.
+        let ctx = egui::Context::default();
+        let visible = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(280.0, 400.0));
+        let painter = Painter::new(ctx, egui::LayerId::background(), visible);
+        let above = Rect::from_min_size(Pos2::new(10.0, 40.0), Vec2::new(200.0, 16.0));
+        let clipped = row_painter(&painter, above);
+        assert!(
+            clipped.clip_rect().height() <= 0.0,
+            "строка выше списка должна быть обрезана: {:?}",
+            clipped.clip_rect()
+        );
+        let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
+        let clipped = row_painter(&painter, inside);
+        assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
 
     #[test]
     fn track_word_is_pluralized() {

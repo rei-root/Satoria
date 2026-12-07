@@ -8,6 +8,14 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind
 
 use crate::theme::Palette;
 
+/// Обрезка зоны по видимой области.
+///
+/// Зона строки не должна выходить за пределы списка: пересечение с видимой
+/// областью гарантирует, что уехавшая вверх строка просто не рисуется.
+pub fn clipped_zone(zone: Rect, visible: Rect) -> Rect {
+    zone.intersect(visible)
+}
+
 /// Скругление углов из дробного радиуса.
 pub fn corner(radius: f32) -> CornerRadius {
     CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8)
@@ -299,6 +307,20 @@ pub fn divider(painter: &Painter, rect: Rect, palette: &Palette, accent_ratio: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipped_zone_is_bounded_by_visible_area() {
+        // Строка, уехавшая вверх при прокрутке, не должна рисоваться над
+        // списком: обрезка пересекается с видимой областью.
+        let visible = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(280.0, 400.0));
+        let above = Rect::from_min_size(Pos2::new(10.0, 40.0), Vec2::new(200.0, 16.0));
+        let clipped = clipped_zone(above, visible);
+        assert!(clipped.height() <= 0.0, "зона выше списка должна быть пустой");
+        let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
+        let clipped = clipped_zone(inside, visible);
+        assert_eq!(clipped.height(), 16.0);
+        assert!(clipped.intersect(visible).width() <= clipped.width());
+    }
 
     #[test]
     fn corner_converts_float_radius() {
