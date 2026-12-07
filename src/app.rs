@@ -1394,8 +1394,10 @@ impl SatoriaApp {
                     viz::draw_waveform(painter, inner, &frame, progress, &palette);
                 }
                 VizMode::Spectrum => {
-                    let bands = self.quality.spectrum_bands(metrics.spectrum_bands);
-                    viz::draw_spectrum(painter, inner, &frame, bands, &palette);
+                    // Число полос задаёт компоновка, а не качество: движение
+                    // мыши меняет частоту кадров, и качество скачет — но
+                    // структура визуализации должна быть постоянной.
+                    viz::draw_spectrum(painter, inner, &frame, metrics.spectrum_bands, &palette);
                 }
                 VizMode::Pulse => {
                     viz::draw_pulse(
@@ -2592,6 +2594,18 @@ mod tests {
         let layout = footer_layout(rect, 26.0, 6.0);
         assert!(layout.path_input.right() <= layout.open_button.left() + 0.01);
         assert!(layout.open_button.right() <= layout.icons.left() + 0.01);
+    }
+
+    #[test]
+    fn spectrum_bands_come_from_the_layout_not_from_quality() {
+        // Число полос спектра задаёт компоновка окна. Качество меняет частоту
+        // кадров и плотность частиц, но не структуру визуализации: иначе
+        // движение мыши меняло бы число столбцов на глазах.
+        let wide = layout::metrics(layout::Breakpoint::Wide, Vec2::new(1400.0, 900.0));
+        let narrow = layout::metrics(layout::Breakpoint::Narrow, Vec2::new(420.0, 800.0));
+        assert_eq!(wide.spectrum_bands, 64);
+        assert_eq!(narrow.spectrum_bands, 32);
+        assert!(wide.spectrum_bands > narrow.spectrum_bands);
     }
 
     #[test]

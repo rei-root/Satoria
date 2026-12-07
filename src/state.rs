@@ -104,15 +104,6 @@ impl Quality {
             Quality::High => 1.0,
         }
     }
-
-    /// Число полос спектра.
-    pub fn spectrum_bands(self, base: usize) -> usize {
-        match self {
-            Quality::Low => (base / 2).max(16),
-            Quality::Medium => (base * 3 / 4).max(16),
-            Quality::High => base,
-        }
-    }
 }
 
 /// Играющий трек.
@@ -144,11 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn spectrum_bands_shrink_with_quality() {
-        assert_eq!(Quality::High.spectrum_bands(64), 64);
-        assert_eq!(Quality::Medium.spectrum_bands(64), 48);
-        assert_eq!(Quality::Low.spectrum_bands(64), 32);
-        assert!(Quality::Low.spectrum_bands(8) >= 16);
+    fn quality_does_not_change_the_structure_of_the_visualization() {
+        // Число полос спектра задаёт компоновка, а не качество: иначе
+        // движение мыши меняло бы число столбцов на глазах.
+        let wide = crate::layout::metrics(crate::layout::Breakpoint::Wide, egui::Vec2::new(1400.0, 900.0));
+        let narrow = crate::layout::metrics(crate::layout::Breakpoint::Narrow, egui::Vec2::new(420.0, 800.0));
+        assert_eq!(wide.spectrum_bands, 64);
+        assert_eq!(narrow.spectrum_bands, 32);
     }
 
     #[test]
