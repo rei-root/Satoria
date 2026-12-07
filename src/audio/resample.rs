@@ -98,13 +98,21 @@ impl Resampler {
     /// кольцевой буфер пустеет быстрее, чем декодер его наполняет, и звук
     /// начинает рваться.
     pub fn missing(&self, frames: usize) -> usize {
-        if self.ratio <= 0.0 {
+        if self.ratio <= 0.0 || frames == 0 {
             return 0;
         }
-        let end = self.pos + frames as f64 * self.ratio;
-        // Последний нужный сэмпл — сосед последнего окна: он берётся для
-        // интерполяции, поэтому одного «края» окна мало.
-        let exclusive = end.floor() as i64 + 1;
+        // Последний выдаваемый сэмпл стоит в позиции `pos + (frames-1) * ratio`,
+        // и для интерполяции нужен ещё и его сосед справа. Значит последний
+        // нужный сэмпл файла — это `floor(pos + (frames-1)*ratio) + 1`, а всего
+        // сэмплов нужно на единицу больше.
+        //
+        // Раньше здесь считалось `floor(pos + frames*ratio) + 1`: при шаге меньше
+        // единицы (файл 44,1 кГц, устройство 48 кГц) граница окна иногда не
+        // пересекается, и одного сэмпла не хватало — тогда последний кадр
+        // блока выходил тишиной. Ровно один такой блок на трек, и звук
+        // «хрустел» в начале.
+        let last = self.pos + (frames as f64 - 1.0) * self.ratio;
+        let exclusive = last.floor() as i64 + 2;
         let have = self.base as i64 + self.input.len() as i64;
         (exclusive - have).max(0) as usize
     }
@@ -262,10 +270,33 @@ mod tests {
         resampler.set_ratio(48_000, 48_000, 1.0);
         // Два сэмпла устройства — это сэмплы 0, 1 и сосед для интерполяции.
         assert_eq!(resampler.missing(2), 3);
-        resampler.push(&[1.0f32, 2.0]);
+        resampler.push(&[1.0, 2.0]);
         assert_eq!(resampler.missing(2), 1, "один сэмпл ещё нужен");
         let _ = resampler.next();
         assert_eq!(resampler.missing(2), 2, "один сэмпл ушёл — нужно два");
+    }
+
+    #[test]
+    fn missing_covers_the_neighbour_of_the_last_frame() {
+        // Шаг меньше единицы (файл 44,1 кГц, устройство 48 кГц): блок должен
+        // брать ровно столько сэмплов, чтобы ни один кадр не остался тишиной.
+        let mut resampler = Resampler::new();
+        resampler.set_ratio(44_100, 48_000, 1.0);
+        let frames = 2048;
+        let mut file_samples = Vec::new();
+        let mut silent = 0usize;
+        for _ in 0..8 {
+            let missing = resampler.missing(frames);
+            file_samples.extend(std::iter::repeat(0.5).take(missing));
+            resampler.push(&file_samples);
+            file_samples.clear();
+            for _ in 0..frames {
+                if resampler.next().is_none() {
+                    silent += 1;
+                }
+            }
+        }
+        assert_eq!(silent, 0, "ни один кадр блока не должен быть тишиной");
     }
 
     #[test]
