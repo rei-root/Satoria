@@ -284,7 +284,7 @@ pub fn hud_contours(painter: &Painter, rect: Rect, palette: &Palette, phase: f32
         (0.20, 0.78, 0.09, true, 14.0, 0.6),
         (0.52, 0.86, 0.06, false, 8.0, 0.9),
     ];
-    for (index, (x, y, length, horizontal, period, offset)) in segments.iter().enumerate() {
+    for (x, y, length, horizontal, period, offset) in segments.iter() {
         let wave = (phase / period + offset).sin() * 0.5 + 0.5;
         let alpha = (0.04 + 0.08 * wave) * 255.0;
         let color = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha as u8);
@@ -298,7 +298,6 @@ pub fn hud_contours(painter: &Painter, rect: Rect, palette: &Palette, phase: f32
             Pos2::new(start.x, start.y + rect.height() * length)
         };
         painter.line_segment([start, end], Stroke::new(1.0, color));
-        let _ = index;
     }
 }
 

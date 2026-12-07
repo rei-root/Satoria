@@ -161,8 +161,9 @@ impl Particles {
         // Темп трека ускоряет частицы: быстрый трек — быстрое движение.
         // Энергия музыки тоже ускоряет: слой оживает вместе с звуком.
         let energy_factor = 1.0 + energy * 0.25;
-        let speed =
-            self.rng.range(PARTICLE_SPEED.0, PARTICLE_SPEED.1) * tempo.clamp(0.5, 2.0) * energy_factor;
+        let speed = self.rng.range(PARTICLE_SPEED.0, PARTICLE_SPEED.1)
+            * tempo.clamp(0.5, 2.0)
+            * energy_factor;
         let life = self.rng.range(3.0, 9.0);
         // Лёгкий подъём: частицы медленно всплывают, как в спецификации.
         let drift = 1.0;
@@ -179,6 +180,7 @@ impl Particles {
             presence: 0.0,
         }
     }
+
     /// Пересчитать частицы на момент `time`.
     ///
     /// `energy` — энергия музыки в диапазоне 0..1. Позиция частицы — функция

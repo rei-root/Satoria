@@ -312,8 +312,7 @@ impl Backdrop {
                     blob.radius * factor,
                     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
                 );
-            }
-        }
+            }        }
         // Световые штрихи: редкие, мягко появляются и растворяются.
         for streak in &self.streaks {
             let alpha = streak.alpha(self.time) * quiet;
@@ -328,7 +327,12 @@ impl Backdrop {
                 [center - half, center + half],
                 Stroke::new(
                     streak.width,
-                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 90.0) as u8),
+                    Color32::from_rgba_unmultiplied(
+                        color.r(),
+                        color.g(),
+                        color.b(),
+                        (alpha * 90.0) as u8,
+                    ),
                 ),
             );
         }
@@ -354,7 +358,8 @@ impl Backdrop {
                     draw_polygon(painter, center, size * 0.5, 6, rotation, stroke);
                 }
                 SymbolKind::Diamond => {
-                    draw_polygon(painter, center, size * 0.5, 4, rotation + std::f32::consts::FRAC_PI_4, stroke);
+                    let angle = rotation + std::f32::consts::FRAC_PI_4;
+                    draw_polygon(painter, center, size * 0.5, 4, angle, stroke);
                 }
                 SymbolKind::Square => {
                     draw_polygon(painter, center, size * 0.5, 4, rotation, stroke);
@@ -404,10 +409,10 @@ mod tests {
     fn background_layers_follow_the_specification() {
         let mut backdrop = Backdrop::new(11);
         backdrop.update(0.0, rect());
+        let symbols = backdrop.symbols.len() as i32;
         assert!(
-            (SYMBOL_COUNT as i32 - 4..=SYMBOL_COUNT as i32).contains(&(backdrop.symbols.len() as i32)),
-            "символов {} — ожидалось 10..20",
-            backdrop.symbols.len()
+            (SYMBOL_COUNT as i32 - 4..=SYMBOL_COUNT as i32).contains(&symbols),
+            "символов {symbols} — ожидалось 10..20"
         );
         assert!(backdrop.streaks.len() <= STREAK_COUNT);
         assert!(backdrop.blobs.len() <= BLOB_COUNT);
@@ -455,8 +460,16 @@ mod tests {
         smooth.update(1.0, rect());
         skipped.update(0.5, rect());
         skipped.update(1.0, rect());
-        let a: Vec<(Pos2, f32)> = smooth.symbols.iter().map(|s| (s.position(1.0, rect()), s.alpha(1.0))).collect();
-        let b: Vec<(Pos2, f32)> = skipped.symbols.iter().map(|s| (s.position(1.0, rect()), s.alpha(1.0))).collect();
+        let a: Vec<(Pos2, f32)> = smooth
+            .symbols
+            .iter()
+            .map(|s| (s.position(1.0, rect()), s.alpha(1.0)))
+            .collect();
+        let b: Vec<(Pos2, f32)> = skipped
+            .symbols
+            .iter()
+            .map(|s| (s.position(1.0, rect()), s.alpha(1.0)))
+            .collect();
         assert_eq!(a, b);
     }
 
