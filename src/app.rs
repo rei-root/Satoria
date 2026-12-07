@@ -49,6 +49,9 @@ pub const TRACK_KNOB_RADIUS: f32 = 4.5;
 /// Варианты скорости воспроизведения в выпадающем списке.
 pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
+/// Ширина полосы с кнопкой сворачивания панели библиотеки, px.
+pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
+
 /// Что показано в панели библиотеки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryView {
@@ -109,6 +112,8 @@ pub struct SatoriaApp {
     queue: Queue,
     /// Что показано в панели библиотеки.
     library_view: LibraryView,
+    /// Панель библиотеки свёрнута: освобождается место для содержимого.
+    library_collapsed: bool,
     /// Поисковый запрос.
     search: String,
     /// Развёрнутый альбом.
@@ -181,6 +186,7 @@ impl SatoriaApp {
             playlists: Playlists::load(),
             queue: Queue::new(),
             library_view: LibraryView::Albums,
+            library_collapsed: settings.library_collapsed,
             search: String::new(),
             expanded_album: None,
             ctx: cc.egui_ctx.clone(),
@@ -415,13 +421,21 @@ impl SatoriaApp {
 
     /// Компоновка широкого окна: библиотека, обложка, информация.
     fn draw_wide(&mut self, ui: &mut Ui, area: Rect, metrics: &LayoutMetrics) {
-        let library_width = if self.library.is_empty() { 0.0 } else { 280.0 };
+        // Свёрнутая панель освобождает место: остаётся только полоса с кнопкой.
+        let library_visible = !self.library.is_empty() && !self.library_collapsed;
+        let library_width = if self.library.is_empty() {
+            0.0
+        } else if library_visible {
+            280.0
+        } else {
+            LIBRARY_TOGGLE_WIDTH
+        };
         let content_x = area.min.x + library_width;
         let content = Rect::from_min_size(
             Pos2::new(content_x, area.min.y),
             Vec2::new((area.width() - library_width).max(220.0), area.height()),
         );
-        if library_width > 0.0 {
+        if library_visible {
             let panel_rect = Rect::from_min_size(
                 area.min,
                 Vec2::new(library_width - metrics.spacing, area.height()),
@@ -432,6 +446,19 @@ impl SatoriaApp {
                     .layout(Layout::top_down(Align::Min)),
             );
             self.draw_library_panel(&mut panel_ui, panel_rect);
+            // Кнопка сворачивания — у края панели.
+            let toggle_rect = Rect::from_min_size(
+                Pos2::new(panel_rect.right() - 28.0, area.center().y - 11.0),
+                Vec2::splat(22.0),
+            );
+            self.draw_library_toggle(ui, toggle_rect, false);
+        } else if !self.library.is_empty() {
+            // Свёрнуто: остаётся кнопка, которая развернёт панель.
+            let toggle_rect = Rect::from_min_size(
+                Pos2::new(area.min.x + 2.0, area.center().y - 11.0),
+                Vec2::splat(22.0),
+            );
+            self.draw_library_toggle(ui, toggle_rect, true);
         }
         let cover_size = metrics.cover_size.min((content.width() * 0.42).max(180.0));
         let info_width = (content.width() - cover_size - metrics.spacing * 2.0).max(200.0);
@@ -450,6 +477,40 @@ impl SatoriaApp {
             Vec2::new(info_width, content.height()),
         );
         self.draw_info_column(ui, info_rect, metrics);
+    }
+
+    /// Кнопка сворачивания панели библиотеки: шеврон у края панели.
+    ///
+    /// Свёрнутое состояние запоминается вместе с остальными настройками, так
+    /// что панель остаётся свёрнутой и после перезапуска.
+    fn draw_library_toggle(&mut self, ui: &mut Ui, rect: Rect, collapsed: bool) {
+        let palette = self.palette;
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("library-toggle"),
+            Sense::click(),
+        );
+        let color = if response.hovered() {
+            palette.text
+        } else {
+            palette.text_muted
+        };
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, render::corner(6.0), palette.surface_alt);
+        }
+        self.icons.draw(
+            ui.painter(),
+            rect.center(),
+            12.0,
+            if collapsed { Icon::Next } else { Icon::Previous },
+            color,
+        );
+        if response.clicked() {
+            self.library_collapsed = !collapsed;
+            self.settings.library_collapsed = self.library_collapsed;
+            self.settings_dirty = true;
+        }
     }
 
     /// Панель библиотеки: поиск, вкладки-иконки, список блоков с границами.
@@ -2069,6 +2130,7 @@ impl SatoriaApp {
         self.settings.accent_source = self.accent_source().name().to_string();
         self.settings.viz_mode = self.viz_mode.name().to_string();
         self.settings.reduce_motion = self.reduce_motion;
+        self.settings.library_collapsed = self.library_collapsed;
         self.settings.window_width = self.settings.window_width.max(1.0);
         self.settings.window_height = self.settings.window_height.max(1.0);
         let _ = self.settings.save();

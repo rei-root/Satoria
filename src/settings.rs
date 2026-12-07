@@ -66,6 +66,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// Зависимость визуала от темпа трека.
     pub tempo_reactive: bool,
+    /// Панель библиотеки свёрнута.
+    pub library_collapsed: bool,
     /// Ширина окна.
     pub window_width: f32,
     /// Высота окна.
@@ -88,6 +90,7 @@ impl Default for Settings {
             viz_mode: "Waveform".to_string(),
             reduce_motion: false,
             tempo_reactive: true,
+            library_collapsed: false,
             window_width: 1280.0,
             window_height: 760.0,
             window_x: None,
@@ -142,6 +145,7 @@ impl Settings {
             "viz_mode": self.viz_mode,
             "reduce_motion": self.reduce_motion,
             "tempo_reactive": self.tempo_reactive,
+            "library_collapsed": self.library_collapsed,
             "window": {
                 "width": self.window_width,
                 "height": self.window_height,
@@ -185,6 +189,9 @@ impl Settings {
         if let Some(value) = raw.get("tempo_reactive").and_then(Value::as_bool) {
             settings.tempo_reactive = value;
         }
+        if let Some(value) = raw.get("library_collapsed").and_then(Value::as_bool) {
+            settings.library_collapsed = value;
+        }
         if let Some(window) = raw.get("window") {
             if let Some(value) = window.get("width").and_then(Value::as_f64) {
                 settings.window_width = value as f32;
@@ -227,11 +234,23 @@ mod tests {
         settings.viz_mode = "Spectrum".to_string();
         settings.reduce_motion = true;
         settings.tempo_reactive = false;
+        settings.library_collapsed = true;
         settings.window_width = 1000.0;
         settings.window_height = 700.0;
         let restored = Settings::from_json(&settings.to_json());
         assert_eq!(restored, settings);
         assert_eq!(restored.position(), Duration::from_secs_f64(42.5));
+    }
+
+    #[test]
+    fn collapsed_library_survives_a_restart() {
+        // Состояние панели библиотеки — часть настроек: после перезапуска
+        // панель остаётся свёрнутой.
+        let mut settings = Settings::default();
+        assert!(!settings.library_collapsed, "по умолчанию панель развёрнута");
+        settings.library_collapsed = true;
+        let restored = Settings::from_json(&settings.to_json());
+        assert!(restored.library_collapsed);
     }
 
     #[test]
