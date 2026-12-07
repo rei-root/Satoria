@@ -10,9 +10,9 @@ def test_quality_reduces_fps_and_particles(project_root):
     cargo_test(project_root, "state::tests::quality_reduces_fps_and_particles")
 
 
-def test_spectrum_bands_shrink_with_quality(project_root):
-    """При просадке кадров спектр становится короче (R15)."""
-    cargo_test(project_root, "state::tests::spectrum_bands_shrink_with_quality")
+def test_quality_does_not_change_the_structure_of_the_visualization(project_root):
+    """Число полос спектра задаёт компоновка, а не качество (R15)."""
+    cargo_test(project_root, "state::tests::quality_does_not_change_the_structure_of_the_visualization")
 
 
 def test_command_line_parsing(project_root):

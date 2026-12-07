@@ -3,6 +3,9 @@ music_player_visual_specification.pdf
 music_player_background_animation_and_timeline.pdf
 screen_player.PNG
 
+# Видео-пример из поручения владельца — тоже входные данные.
+*.mp4
+
 # Сборка Rust и кэши тестов.
 target/
 __pycache__/

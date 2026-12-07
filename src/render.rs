@@ -34,30 +34,6 @@ pub fn texture_size(size: [usize; 2]) -> Vec2 {
     Vec2::new(size[0] as f32, size[1] as f32)
 }
 
-/// Прямоугольник UV с сохранением пропорций.
-///
-/// Обложка не должна деформироваться: картинка заполняет кадр целиком, а
-/// лишнее по краям обрезается. `source` — размер текстуры, `target` — размер
-/// кадра, в который она рисуется.
-pub fn cover_uv(source: Vec2, target: Vec2) -> Rect {
-    if source.x <= 0.0 || source.y <= 0.0 || target.x <= 0.0 || target.y <= 0.0 {
-        return Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    }
-    let source_ratio = source.x / source.y;
-    let target_ratio = target.x / target.y;
-    if source_ratio > target_ratio {
-        // Источник шире кадра: режем бока.
-        let width = (target_ratio / source_ratio).clamp(0.0, 1.0);
-        let x = (1.0 - width) * 0.5;
-        Rect::from_min_max(Pos2::new(x, 0.0), Pos2::new(x + width, 1.0))
-    } else {
-        // Источник выше кадра: режем верх и низ.
-        let height = (source_ratio / target_ratio).clamp(0.0, 1.0);
-        let y = (1.0 - height) * 0.5;
-        Rect::from_min_max(Pos2::new(0.0, y), Pos2::new(1.0, y + height))
-    }
-}
-
 /// Прямоугольник, в который картинка вписывается целиком.
 ///
 /// Обложка показывается целиком: пропорции сохраняются, а кадр
