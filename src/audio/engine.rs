@@ -222,6 +222,11 @@ impl AudioEngine {
         self.ended.load(Ordering::Relaxed)
     }
 
+    /// Файл доиграл и продолжать нечем: состояние — «простой».
+    pub fn mark_ended(&mut self) {
+        self.state = PlayerState::Idle;
+    }
+
     /// Сколько сэмплов устройства выдано за всё время.
     pub fn output_samples(&self) -> u64 {
         self.output_samples.load(Ordering::Relaxed)

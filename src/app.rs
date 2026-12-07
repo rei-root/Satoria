@@ -114,6 +114,13 @@ pub struct SatoriaApp {
     library_view: LibraryView,
     /// Панель библиотеки свёрнута: освобождается место для содержимого.
     library_collapsed: bool,
+    /// Альбомы после текущего: по порядку панели.
+    ///
+    /// Когда треки альбома кончились, воспроизведение продолжается следующим
+    /// альбомом, а не останавливается.
+    album_chain: Vec<String>,
+    /// Конец трека уже обработан: повторно переходить нельзя.
+    end_handled: bool,
     /// Поисковый запрос.
     search: String,
     /// Развёрнутый альбом.
@@ -187,6 +194,8 @@ impl SatoriaApp {
             queue: Queue::new(),
             library_view: LibraryView::Albums,
             library_collapsed: settings.library_collapsed,
+            album_chain: Vec::new(),
+            end_handled: false,
             search: String::new(),
             expanded_album: None,
             ctx: cc.egui_ctx.clone(),
@@ -207,6 +216,7 @@ impl SatoriaApp {
     /// Открыть трек: запустить воспроизведение и подтянуть обложку.
     pub fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         self.notification = None;
+        self.end_handled = false;
         match self.engine.open(path) {
             Ok(()) => {
                 let info = self.engine.info().cloned().unwrap_or_default();
@@ -627,17 +637,15 @@ impl SatoriaApp {
             return;
         }
         let palette = self.palette;
-        let query = self.search.trim().to_lowercase();
         let albums: Vec<(String, String, usize)> = self
-            .library
-            .albums
-            .values()
-            .filter(|album| {
-                query.is_empty()
-                    || album.name.to_lowercase().contains(&query)
-                    || album.artist.to_lowercase().contains(&query)
+            .visible_album_names()
+            .into_iter()
+            .filter_map(|name| {
+                self.library
+                    .albums
+                    .get(&name)
+                    .map(|album| (name.clone(), album.artist.clone(), album.tracks.len()))
             })
-            .map(|album| (album.name.clone(), album.artist.clone(), album.tracks.len()))
             .collect();
         if albums.is_empty() {
             ui.label(
@@ -650,6 +658,19 @@ impl SatoriaApp {
         for (name, artist, count) in albums {
             self.album_row(ui, &name, &artist, count);
         }
+    }
+
+    /// Порядок альбомов в панели библиотеки.
+    ///
+    /// Тот же порядок, что и в списке: по имени и с учётом поиска. Переход к
+    /// следующему альбому идёт именно по нему.
+    fn visible_album_names(&self) -> Vec<String> {
+        visible_album_names(&self.library, &self.search)
+    }
+
+    /// Альбомы после указанного — по порядку панели.
+    fn albums_after(&self, album: &str) -> Vec<String> {
+        albums_after(&self.visible_album_names(), album)
     }
 
     /// Содержимое раскрытого альбома: треки по номеру и кнопка «назад».
@@ -1148,7 +1169,41 @@ impl SatoriaApp {
         if let Some(index) = self.queue.items().iter().position(|item| item == key) {
             self.queue.set_position(index);
         }
+        // Запоминаем, какие альбомы идут дальше: когда треки альбома
+        // кончатся, воспроизведение продолжится следующим альбомом.
+        self.album_chain = self.albums_after(&album);
         self.start_track(&track);
+    }
+
+    /// Переход к следующему альбому: кончился альбом — играет следующий.
+    ///
+    /// Переключение треков внутри альбома остаётся в очереди альбома, а
+    /// переход между альбомами — отдельным шагом. Если следующего альбома
+    /// нет, воспроизведение останавливается.
+    fn advance_to_next_album(&mut self) {
+        let Some(album) = self.album_chain.first().cloned() else {
+            self.engine.mark_ended();
+            return;
+        };
+        self.album_chain.remove(0);
+        let Some(tracks) = self
+            .library
+            .albums
+            .get(&album)
+            .map(|album| album.tracks.clone())
+        else {
+            self.engine.mark_ended();
+            return;
+        };
+        let Some(first) = tracks.first().cloned() else {
+            self.engine.mark_ended();
+            return;
+        };
+        self.queue
+            .set_tracks(tracks.iter().map(|track| track.key()).collect());
+        self.queue.set_position(0);
+        self.album_chain = self.albums_after(&album);
+        self.start_track(&first);
     }
 
     /// Запустить воспроизведение трека из библиотеки.
@@ -2185,6 +2240,12 @@ impl eframe::App for SatoriaApp {
         }
         self.collect_scan_result();
 
+        // Трек доиграл: если есть следующий альбом — продолжаем.
+        if self.engine.finished() && !self.end_handled {
+            self.end_handled = true;
+            self.advance_to_next_album();
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.draw_main(ui));
@@ -2503,6 +2564,39 @@ fn volume_slider(ui: &mut Ui, rect: Rect, value: &mut f32, palette: &Palette) ->
     response
 }
 
+/// Порядок альбомов в панели библиотеки: по имени и с учётом поиска.
+///
+/// Тот же порядок, что и в списке: переход к следующему альбому идёт именно
+/// по нему.
+pub fn visible_album_names(library: &Library, search: &str) -> Vec<String> {
+    let query = search.trim().to_lowercase();
+    library
+        .albums
+        .values()
+        .filter(|album| {
+            query.is_empty()
+                || album.name.to_lowercase().contains(&query)
+                || album.artist.to_lowercase().contains(&query)
+        })
+        .map(|album| album.name.clone())
+        .collect()
+}
+
+/// Альбомы после указанного — по порядку панели.
+pub fn albums_after(albums: &[String], current: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut found = false;
+    for name in albums {
+        if found {
+            result.push(name.clone());
+        }
+        if name == current {
+            found = true;
+        }
+    }
+    result
+}
+
 /// Правильное окончание слова «трек» для числа.
 fn plural_tracks(count: usize) -> &'static str {
     match count % 10 {
@@ -2668,34 +2762,40 @@ mod tests {
     }
 
     #[test]
-    fn footer_has_no_status_zone_and_gives_room_to_the_path() {
-        // Зона статуса в футере исчезла: поле ввода пути занимает
-        // освободившееся место и больше не отжимается строкой «устройство: …».
-        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(600.0, 34.0));
-        let layout = footer_layout(rect, 26.0, 6.0);
-        assert!(
-            layout.path_input.left() <= rect.left() + 1.0,
-            "поле ввода отжато зоной статуса: {:?}",
-            layout.path_input
+    fn next_album_follows_the_library_order() {
+        // Когда треки альбома кончились, играет следующий альбом по порядку
+        // панели, а не случайный и не тот же самый.
+        let albums: Vec<String> = ["Ambient", "Breakcore", "Rok"]
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(
+            albums_after(&albums, "Ambient"),
+            vec!["Breakcore".to_string(), "Rok".to_string()]
         );
-        assert!(
-            layout.path_input.width() >= PATH_INPUT_MIN_WIDTH,
-            "поле ввода слишком узкое: {}",
-            layout.path_input.width()
-        );
-        // Кнопка «Открыть» и иконки не наезжают на поле.
-        assert!(layout.open_button.left() >= layout.path_input.right());
-        assert!(layout.icons.left() >= layout.open_button.right());
-        assert!(layout.icons.right() <= rect.right() + 0.01);
+        assert_eq!(albums_after(&albums, "Rok"), Vec::<String>::new());
+        // Альбома, которого нет в списке, — перехода не будет.
+        assert_eq!(albums_after(&albums, "Нет такого"), Vec::<String>::new());
     }
 
     #[test]
-    fn footer_path_input_stays_bounded_in_a_narrow_column() {
-        // В узкой колонке поле ввода не вылезает за кнопку «Открыть».
-        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(320.0, 34.0));
-        let layout = footer_layout(rect, 26.0, 6.0);
-        assert!(layout.path_input.right() <= layout.open_button.left() + 0.01);
-        assert!(layout.open_button.right() <= layout.icons.left() + 0.01);
+    fn visible_albums_follow_the_search() {
+        // Порядок перехода к следующему альбому — тот же, что и в панели:
+        // с учётом поиска.
+        let mut library = Library::new();
+        for (album, artist) in [("Ambient", "Sakura"), ("Breakcore", "Band")] {
+            let mut track = Track::from_path(Path::new("/music/song.m4a"));
+            track.title = "Песня".to_string();
+            track.artist = artist.to_string();
+            track.album = album.to_string();
+            track.track_number = Some(1);
+            library.add(track);
+        }
+        let all = visible_album_names(&library, "");
+        assert_eq!(all, vec!["Ambient".to_string(), "Breakcore".to_string()]);
+        let filtered = visible_album_names(&library, "break");
+        assert_eq!(filtered, vec!["Breakcore".to_string()]);
+        assert_eq!(albums_after(&filtered, "Breakcore"), Vec::<String>::new());
     }
 
     #[test]
@@ -2727,6 +2827,37 @@ mod tests {
         assert_eq!(wide.spectrum_bands, 64);
         assert_eq!(narrow.spectrum_bands, 32);
         assert!(wide.spectrum_bands > narrow.spectrum_bands);
+    }
+
+    #[test]
+    fn footer_has_no_status_zone_and_gives_room_to_the_path() {
+        // Зона статуса в футере исчезла: поле ввода пути занимает
+        // освободившееся место и больше не отжимается строкой «устройство: …».
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(600.0, 34.0));
+        let layout = footer_layout(rect, 26.0, 6.0);
+        assert!(
+            layout.path_input.left() <= rect.left() + 1.0,
+            "поле ввода отжато зоной статуса: {:?}",
+            layout.path_input
+        );
+        assert!(
+            layout.path_input.width() >= PATH_INPUT_MIN_WIDTH,
+            "поле ввода слишком узкое: {}",
+            layout.path_input.width()
+        );
+        // Кнопка «Открыть» и иконки не наезжают на поле.
+        assert!(layout.open_button.left() >= layout.path_input.right());
+        assert!(layout.icons.left() >= layout.open_button.right());
+        assert!(layout.icons.right() <= rect.right() + 0.01);
+    }
+
+    #[test]
+    fn footer_path_input_stays_bounded_in_a_narrow_column() {
+        // В узкой колонке поле ввода не вылезает за кнопку «Открыть».
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(320.0, 34.0));
+        let layout = footer_layout(rect, 26.0, 6.0);
+        assert!(layout.path_input.right() <= layout.open_button.left() + 0.01);
+        assert!(layout.open_button.right() <= layout.icons.left() + 0.01);
     }
 
     #[test]
