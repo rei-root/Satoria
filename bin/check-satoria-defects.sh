@@ -29,7 +29,9 @@ step "2/7 тесты Rust"
 cargo test --all-targets --quiet
 
 step "3/7 тесты pytest"
-python3 -m pytest tests -q
+# Слой e2e не запускается: он сам прогоняет этот оракул (иначе выходит
+# рекурсия — оракул зовёт pytest, pytest зовёт оракул).
+python3 -m pytest tests -q --ignore=tests/e2e
 
 step "4/7 воспроизведение непрерывно"
 PLAY_JSON="$(./target/release/satoria --play tests/fixtures/tone.wav --seconds 3)"
