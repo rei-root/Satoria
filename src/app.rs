@@ -30,7 +30,7 @@ use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
 
 /// Частота кадров декоративной анимации, когда ничего не играет.
-pub const IDLE_ANIMATION_FPS: f32 = 12.0;
+pub const IDLE_ANIMATION_FPS: f32 = 8.0;
 
 /// Варианты скорости воспроизведения в выпадающем списке.
 pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
