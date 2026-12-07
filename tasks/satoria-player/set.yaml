@@ -6,6 +6,8 @@ members:
   depends_on: []
 - task_id: 004-satoria-shell
   depends_on: []
+- task_id: 005-satoria-defects
+  depends_on: []
 cohesion_decision: связные
 split_into: []
 state: null
