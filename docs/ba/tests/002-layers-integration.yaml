@@ -1,0 +1,22 @@
+# Слой integration задачи 002-satoria-visual-core.
+# Проверки собранного бинаря в режимах без графики.
+- id: T002_int_info_metadata
+  layer: integration
+  covers: [R5, R6]
+  file: tests/integration/test_binary.py
+  fn: test_info_reads_track_metadata
+- id: T002_int_missing_file
+  layer: integration
+  covers: [R11, AC8]
+  file: tests/integration/test_binary.py
+  fn: test_info_reports_missing_file
+- id: T002_int_palette_contrast
+  layer: integration
+  covers: [R8, R9, AC5]
+  file: tests/integration/test_binary.py
+  fn: test_palette_computes_accent_and_contrast
+- id: T002_int_version_help
+  layer: integration
+  covers: [R16, AC1]
+  file: tests/integration/test_binary.py
+  fn: test_version_and_help_are_available

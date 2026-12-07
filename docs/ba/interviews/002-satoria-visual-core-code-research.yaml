@@ -1,0 +1,85 @@
+# Изучение документации — задача 002-satoria-visual-core, фаза «код».
+# Что именно читалось при написании кода и какие выводы из этого взяты.
+- id: SRC-002-11
+  phase: код
+  kind: api
+  title: "egui 0.38.0 — API отрисовки и раскладки"
+  url: "https://docs.rs/egui/0.38.0/egui/"
+  version: "0.38.0"
+  currency_evidence: "crates.io API: egui max_stable_version 0.38.0, обновлён 2026-12-01; исходники epaint-0.38.0 и egui-0.38.0 сверены локально при сборке"
+  topics:
+    - "Painter: rect_filled, rect_stroke, circle_filled, line_segment, image, set_clip_rect"
+    - "FontId: size и family; FontDefinitions и FontData::from_static"
+    - "Ui: new_child(UiBuilder), allocate_ui_with_layout, interact, scope_id"
+    - "CornerRadius::same(u8) и CornerRadiusF32"
+    - "eframe::App: метод ui (не update) и logic"
+  findings: >
+    API egui 0.38 отличается от привычных версий в четырёх местах, и все
+    расхождения проверены по исходникам пакета: FontId — структура с полем
+    family, а не метод; метод рисования у eframe::App называется ui, а
+    logic вызывается даже при скрытом окне; Painter создаётся через
+    Context, а clip задаётся set_clip_rect; ширины виджетов задаются
+    контейнерами allocate_ui_with_layout, потому что у Slider своего
+    метода ширины нет. Взято: absolute-раскладка блоков через UiBuilder
+    с max_rect, пользовательские иконки через Painter, свои шрифты через
+    FontData::from_static. Избегано: text-заменители (кириллица в Rajdhani
+    отсутствует — взят Jura) и полноэкранные виджеты с непрозрачным фоном.
+- id: SRC-002-12
+  phase: код
+  kind: api
+  title: "cpal 0.18.2 — вывод звука"
+  url: "https://docs.rs/cpal/0.18.2/cpal/"
+  version: "0.18.2"
+  currency_evidence: "crates.io API: cpal max_stable_version 0.18.2, обновлён 2026-08-16; исходники cpal-0.18.2 сверены локально"
+  topics:
+    - "default_host, default_output_device, description"
+    - "SupportedStreamConfig::config и sample_format"
+    - "build_output_stream::<T> с колбэком и приёмником ошибок"
+  findings: >
+    В cpal 0.18 имя устройства берётся через description(), форматы
+    конфигурации — обычные типы (SampleRate = u32, ChannelCount = u16),
+    а готовый StreamConfig получается методом config(). Приёмник ошибок
+    передаётся по значению и должен жить дольше потока, поэтому ошибки
+    складываются в Arc<Mutex<Vec<String>>>. Взято: вывод через
+    build_output_stream с выбором формата по образцу устройства и
+    копирование PCM в кольцевой буфер для анализа. Избегано: cpal-rs
+    0.15-совместимые вызовы (свойства и типы изменились).
+- id: SRC-002-13
+  phase: код
+  kind: api
+  title: "symphonia 0.6.1 — декодирование и метаданные"
+  url: "https://docs.rs/symphonia/0.6.1/symphonia/"
+  version: "0.6.1"
+  currency_evidence: "crates.io API: symphonia max_stable_version 0.6.1, обновлён 2026-08-13; исходники symphonia-core-0.6.1 сверены локально"
+  topics:
+    - "Probe::probe с Hint и MetadataOptions"
+    - "CodecParameters::Audio и make_audio_decoder"
+    - "GenericAudioBufferRef::copy_to_vecs_planar"
+    - "MetadataRevision: media.tags и media.visuals"
+    - "SeekTo::Time и Time::try_from_secs_f64"
+  findings: >
+    API symphonia 0.6 перестроен: проба возвращает готовый FormatReader,
+    кодек создаётся через make_audio_decoder с AudioCodecParameters,
+    плоскости буфера читаются через copy_to_vecs_planar, а стандартный
+    тег альбома называется StandardTag::Album. Встроенная обложка лежит
+    в media.visuals с типом носителя и байтами. Взято: чтение метаданных
+    и обложки, декодирование в моно, перемотка через SeekTo::Time.
+    Избегано: устаревшее symphonia 0.5 (parse_raw и подобное) — в 0.6
+    такого API нет.
+- id: SRC-002-14
+  phase: код
+  kind: api
+  title: "rustfft 6.4.1 — быстрое преобразование Фурье"
+  url: "https://docs.rs/rustfft/6.4.1/rustfft/"
+  version: "6.4.1"
+  currency_evidence: "crates.io API: rustfft max_stable_version 6.4.1, обновлён 2025-09-18; исходники rustfft-6.4.1 сверены локально"
+  topics:
+    - "FftPlanner::plan_fft_forward"
+    - "Fft::process и num_complex::Complex"
+  findings: >
+    План FFT строится один раз и переиспользуется: plan_fft_forward(1024)
+    возвращает Arc<dyn Fft<f32>>, обработка идёт через process на буфере
+    Complex<f32>. Взято: окно Ханна и нелинейное разбиение спектра на
+    полосы. Избегано: powf от отрицательного значения при sin(pi*t) в
+    f32 — на последнем отсчёте синус уходит в минус и FFT получает NaN,
+    поэтому окно считается как 0.5 * (1 - cos(2*pi*t)).

@@ -1,0 +1,16 @@
+# Слой integration задачи 003-satoria-library.
+- id: T003_int_scan_index
+  layer: integration
+  covers: [R1, R3, AC1]
+  file: tests/integration/test_library_cli.py
+  fn: test_scan_builds_library_index
+- id: T003_int_scan_missing
+  layer: integration
+  covers: [R10]
+  file: tests/integration/test_library_cli.py
+  fn: test_scan_reports_missing_folder
+- id: T003_int_scan_broken
+  layer: integration
+  covers: [R10, AC5]
+  file: tests/integration/test_library_cli.py
+  fn: test_scan_reports_broken_files

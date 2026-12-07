@@ -134,3 +134,42 @@ entries:
     rationale: 'Владелец, вопрос 6: пользовательские плейлисты создаются, редактируются
       и сохраняются между запусками.'
   recorded_at: '2026-12-07T09:26:03+00:00'
+- id: SRC-003-06
+  phase: код
+  kind: api
+  title: ignore 0.4.35 — обход дерева каталогов
+  findings: 'WalkBuilder даёт рекурсивный обход с пропуском скрытых файлов и каталогов,
+    с учётом .gitignore и без выхода за пределы заданной папки (parents(false)). Ошибки
+    обхода приходят отдельными записями WalkDir — их можно собрать и показать, а не
+    ронять разбор. Взято: обход папки с фильтром по расширениям аудио и сбор пропусков.
+    Избегано: обход через std::fs::read_dir — он не даёт пропускать скрытые каталоги
+    и не различает ошибки доступа.'
+  url: https://docs.rs/ignore/0.4.35/ignore/
+  version: 0.4.35
+  currency_evidence: 'crates.io API: ignore max_stable_version 0.4.35, обновлён 2026-11-22;
+    docs.rs/ignore/0.4.35 отдаёт 200'
+  topics:
+  - 'WalkBuilder: hidden, git_ignore, parents'
+  - Фильтрация по расширению в обходе
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-07T11:07:05+00:00'
+- id: SRC-003-07
+  phase: код
+  kind: api
+  title: serde_json 1.0.157 и каналы std::sync::mpsc
+  findings: 'Плейлисты — небольшой объём структурированных данных, поэтому JSON собирается
+    и разбирается макросами json! и Value без derive: лишняя зависимость не нужна.
+    Фоновое сканирование возвращает результат через канал mpsc; интерфейс забирает
+    его через try_recv в очередном кадре и никогда не блокируется. Взято: оба решения.
+    Избегано: блокирующий recv в UI-потоке и глобальное состояние.'
+  url: https://docs.rs/serde_json/1.0.157/serde_json/
+  version: serde_json 1.0.157
+  currency_evidence: 'crates.io API: serde_json max_stable_version 1.0.157, обновлён
+    2026-12-07; docs.rs/serde_json/1.0.157 отдаёт 200'
+  topics:
+  - Разбор и сборка JSON без derive
+  - 'std::sync::mpsc: канал и try_recv'
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-07T11:07:05+00:00'

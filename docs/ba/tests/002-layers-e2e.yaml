@@ -1,0 +1,7 @@
+# Слой e2e задачи 002-satoria-visual-core.
+# Полный прогон оракула: сборка, тесты, headless-проверки, установка.
+- id: T002_e2e_oracle
+  layer: e2e
+  covers: [R15, R17, R18, AC1, AC2, AC5, AC7, AC9, AC12]
+  file: tests/e2e/test_oracle.py
+  fn: test_oracle_script_is_green

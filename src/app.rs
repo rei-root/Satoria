@@ -18,12 +18,41 @@ use crate::audio::AudioEngine;
 use crate::cover::{self, CoverKind};
 use crate::icons::{self, Icon};
 use crate::layout::{self, Breakpoint, LayoutMetrics};
+use crate::library::{self, Library, Track};
 use crate::motion;
 use crate::particles::Particles;
+use crate::playlist::Playlists;
+use crate::queue::{Queue, RepeatMode};
 use crate::render;
 use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
+
+/// Что показано в панели библиотеки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryView {
+    /// Альбомы.
+    Albums,
+    /// Пользовательские плейлисты.
+    Playlists,
+    /// Очередь воспроизведения.
+    Queue,
+}
+
+impl LibraryView {
+    /// Подпись вида.
+    pub fn label(self) -> &'static str {
+        match self {
+            LibraryView::Albums => "Альбомы",
+            LibraryView::Playlists => "Плейлисты",
+            LibraryView::Queue => "Очередь",
+        }
+    }
+
+    /// Все виды в порядке переключения.
+    pub const ALL: [LibraryView; 3] =
+        [LibraryView::Albums, LibraryView::Playlists, LibraryView::Queue];
+}
 
 /// Приложение плеера.
 pub struct SatoriaApp {
@@ -49,6 +78,22 @@ pub struct SatoriaApp {
     /// Путь, введённый вручную: запасной способ открыть файл,
     /// если системный диалог недоступен.
     manual_path: String,
+    /// Индекс библиотеки.
+    library: Library,
+    /// Пользовательские плейлисты.
+    playlists: Playlists,
+    /// Очередь воспроизведения.
+    queue: Queue,
+    /// Что показано в панели библиотеки.
+    library_view: LibraryView,
+    /// Поисковый запрос.
+    search: String,
+    /// Развёрнутый альбом.
+    expanded_album: Option<String>,
+    /// Контекст egui: нужен для загрузки текстур из фоновых действий.
+    ctx: egui::Context,
+    /// Результат фонового сканирования папки.
+    scan_result: Option<std::sync::mpsc::Receiver<(Result<(), String>, Library)>>,
 }
 
 impl SatoriaApp {
@@ -78,6 +123,14 @@ impl SatoriaApp {
             show_settings: false,
             pending_file: None,
             manual_path: String::new(),
+            library: Library::new(),
+            playlists: Playlists::load(),
+            queue: Queue::new(),
+            library_view: LibraryView::Albums,
+            search: String::new(),
+            expanded_album: None,
+            ctx: cc.egui_ctx.clone(),
+            scan_result: None,
         }
     }
 
@@ -208,11 +261,29 @@ impl SatoriaApp {
         }
     }
 
-    /// Компоновка широкого окна: обложка слева, информация справа.
+    /// Компоновка широкого окна: библиотека, обложка, информация.
     fn draw_wide(&mut self, ui: &mut Ui, area: Rect, metrics: &LayoutMetrics) {
-        let cover_size = metrics.cover_size;
-        let info_width = (area.width() - cover_size - metrics.spacing * 2.0).max(220.0);
-        let cover_rect = Rect::from_min_size(area.min, Vec2::splat(cover_size));
+        let library_width = if self.library.is_empty() { 0.0 } else { 280.0 };
+        let content_x = area.min.x + library_width;
+        let content = Rect::from_min_size(
+            Pos2::new(content_x, area.min.y),
+            Vec2::new((area.width() - library_width).max(220.0), area.height()),
+        );
+        if library_width > 0.0 {
+            let panel_rect = Rect::from_min_size(
+                area.min,
+                Vec2::new(library_width - metrics.spacing, area.height()),
+            );
+            let mut panel_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(panel_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            self.draw_library_panel(&mut panel_ui, panel_rect);
+        }
+        let cover_size = metrics.cover_size.min((content.width() * 0.42).max(180.0));
+        let info_width = (content.width() - cover_size - metrics.spacing * 2.0).max(200.0);
+        let cover_rect = Rect::from_min_size(content.min, Vec2::splat(cover_size));
         {
             let mut column = ui.new_child(
                 egui::UiBuilder::new()
@@ -223,10 +294,247 @@ impl SatoriaApp {
         }
         let info_x = cover_rect.max.x + metrics.spacing;
         let info_rect = Rect::from_min_size(
-            Pos2::new(info_x, area.min.y),
-            Vec2::new(info_width, area.height()),
+            Pos2::new(info_x, content.min.y),
+            Vec2::new(info_width, content.height()),
         );
         self.draw_info_column(ui, info_rect, metrics);
+    }
+
+    /// Панель библиотеки: поиск, альбомы, плейлисты, очередь.
+    fn draw_library_panel(&mut self, ui: &mut Ui, rect: Rect) {
+        let palette = self.palette;
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            render::corner(12.0),
+            Color32::from_rgba_unmultiplied(
+                palette.surface.r(),
+                palette.surface.g(),
+                palette.surface.b(),
+                0x99,
+            ),
+        );
+        painter.rect_stroke(
+            rect,
+            render::corner(12.0),
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        let inner = rect.shrink(10.0);
+        {
+            let mut column = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(inner)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            column.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text("поиск по библиотеке")
+                    .desired_width(inner.width()),
+            );
+            column.add_space(6.0);
+            column.horizontal(|ui| {
+                for view in LibraryView::ALL {
+                    let selected = self.library_view == view;
+                    let label = egui::RichText::new(view.label())
+                        .font(FontId { size: 12.0, family: FontFamily::Monospace })
+                        .color(if selected {
+                            palette.accent
+                        } else {
+                            palette.text_muted
+                        });
+                    if ui.selectable_label(selected, label).clicked() {
+                        self.library_view = view;
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+            column.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt("library-scroll")
+                .auto_shrink([false, false])
+                .show(&mut column, |ui| match self.library_view {
+                    LibraryView::Albums => self.draw_albums(ui),
+                    LibraryView::Playlists => self.draw_playlists(ui),
+                    LibraryView::Queue => self.draw_queue(ui),
+                });
+        }
+    }
+
+    /// Список альбомов с треками.
+    fn draw_albums(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let query = self.search.trim().to_lowercase();
+        let albums: Vec<(String, String, usize)> = self
+            .library
+            .albums
+            .values()
+            .filter(|album| {
+                query.is_empty()
+                    || album.name.to_lowercase().contains(&query)
+                    || album.artist.to_lowercase().contains(&query)
+            })
+            .map(|album| (album.name.clone(), album.artist.clone(), album.tracks.len()))
+            .collect();
+        if albums.is_empty() {
+            ui.label(
+                egui::RichText::new("Ничего не найдено")
+                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        for (name, artist, count) in albums {
+            let expanded = self.expanded_album.as_deref() == Some(name.as_str());
+            let header = egui::RichText::new(format!("{name} · {artist} ({count})"))
+                .font(FontId { size: 13.0, family: FontFamily::Proportional })
+                .color(if expanded {
+                    palette.accent
+                } else {
+                    palette.text
+                });
+            if ui.add(egui::Button::new(header).frame(false)).clicked() {
+                self.expanded_album = if expanded { None } else { Some(name.clone()) };
+            }
+            if !expanded {
+                continue;
+            }
+            let tracks: Vec<Track> = self
+                .library
+                .albums
+                .get(&name)
+                .map(|album| album.tracks.clone())
+                .unwrap_or_default();
+            for track in tracks {
+                let label = egui::RichText::new(&track.title)
+                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                    .color(palette.text_muted);
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    self.play_track_by_key(&track.key());
+                }
+            }
+        }
+    }
+
+    /// Список пользовательских плейлистов.
+    fn draw_playlists(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let mut new_name = String::new();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut new_name)
+                    .hint_text("новый плейлист")
+                    .desired_width(150.0),
+            );
+            if ui.button("+").clicked() {
+                if self.playlists.create(&new_name) {
+                    let _ = self.playlists.save();
+                    new_name.clear();
+                } else {
+                    self.status = Some("Плейлист с таким именем уже есть".to_string());
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let items = self.playlists.items.clone();
+        for (index, playlist) in items.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let label = egui::RichText::new(&playlist.name)
+                    .font(FontId { size: 13.0, family: FontFamily::Proportional })
+                    .color(palette.text);
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    let keys = playlist.tracks.clone();
+                    self.queue.set_tracks(keys.clone());
+                    if let Some(first) = keys.first() {
+                        let first = first.clone();
+                        self.play_track_by_key(&first);
+                    }
+                }
+                if ui.small_button("×").clicked() {
+                    self.playlists.remove(index);
+                    let _ = self.playlists.save();
+                }
+            });
+            for key in &playlist.tracks {
+                let title = self
+                    .library
+                    .tracks
+                    .iter()
+                    .find(|track| track.key() == *key)
+                    .map(|track| track.title.clone())
+                    .unwrap_or_else(|| key.clone());
+                let label = egui::RichText::new(&title)
+                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                    .color(palette.text_muted);
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    self.play_track_by_key(key);
+                }
+            }
+        }
+    }
+
+    /// Список очереди воспроизведения.
+    fn draw_queue(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let items = self.queue.items().to_vec();
+        let position = self.queue.position();
+        if items.is_empty() {
+            ui.label(
+                egui::RichText::new("Очередь пуста")
+                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        for (index, key) in items.iter().enumerate() {
+            let title = self
+                .library
+                .tracks
+                .iter()
+                .find(|track| track.key() == *key)
+                .map(|track| track.title.clone())
+                .unwrap_or_else(|| key.clone());
+            let label = egui::RichText::new(&title)
+                .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                .color(if index == position {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                });
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    self.play_track_by_key(key);
+                }
+                if ui.small_button("×").clicked() {
+                    self.queue.remove_at(index);
+                }
+            });
+        }
+    }
+
+    /// Включить трек из библиотеки: очередь — альбом трека, воспроизведение — с него.
+    fn play_track_by_key(&mut self, key: &str) {
+        let Some(track) = self.library.tracks.iter().find(|t| t.key() == key).cloned() else {
+            return;
+        };
+        let album = track.album.clone();
+        let keys: Vec<String> = self
+            .library
+            .albums
+            .get(&album)
+            .map(|album| album.tracks.iter().map(|track| track.key()).collect())
+            .unwrap_or_else(|| vec![track.key()]);
+        self.queue.set_tracks(keys);
+        if let Some(index) = self.queue.items().iter().position(|item| item == key) {
+            self.queue.set_position(index);
+        }
+        self.start_track(&track);
+    }
+
+    /// Запустить воспроизведение трека из библиотеки.
+    fn start_track(&mut self, track: &Track) {
+        let ctx = self.ctx.clone();
+        self.open_path(&ctx, &track.path);
     }
 
     /// Компоновка узкого окна: всё сверху вниз.
@@ -534,11 +842,11 @@ impl SatoriaApp {
             Icon::Shuffle,
             far_size,
             &palette,
-            false,
+            self.queue.is_shuffle(),
         )
         .clicked()
         {
-            self.status = Some("Перемешивание появится в задаче 003".to_string());
+            self.queue.set_shuffle(!self.queue.is_shuffle());
         }
         if icon_at(
             ui,
@@ -554,7 +862,9 @@ impl SatoriaApp {
         )
         .clicked()
         {
-            self.status = Some("Переключение треков появится в задаче 003".to_string());
+            if let Some(key) = self.queue.retreat() {
+                self.play_track_by_key(&key);
+            }
         }
         if play_at(
             ui,
@@ -582,7 +892,9 @@ impl SatoriaApp {
         )
         .clicked()
         {
-            self.status = Some("Переключение треков появится в задаче 003".to_string());
+            if let Some(key) = self.queue.advance() {
+                self.play_track_by_key(&key);
+            }
         }
         if icon_at(
             ui,
@@ -594,11 +906,12 @@ impl SatoriaApp {
             Icon::Repeat,
             far_size,
             &palette,
-            false,
+            self.queue.repeat() != RepeatMode::Off,
         )
         .clicked()
         {
-            self.status = Some("Повтор появится в задаче 003".to_string());
+            let mode = self.queue.cycle_repeat();
+            self.status = Some(mode.label().to_string());
         }
 
         // Второй ряд: громкость и скорость — группой по центру колонки.
@@ -734,9 +1047,13 @@ impl SatoriaApp {
             .clone()
             .or_else(|| self.engine.error().map(|e| e.to_string()));
         if let Some(message) = message {
+            let status_rect = Rect::from_min_size(
+                Pos2::new(rect.left() + 4.0, rect.center().y - 12.0),
+                Vec2::new((rect.width() - 420.0).max(80.0), 24.0),
+            );
             painter.text(
-                Pos2::new(rect.left() + 4.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
+                status_rect.left_top(),
+                egui::Align2::LEFT_TOP,
                 message,
                 FontId::proportional(12.0),
                 palette.accent_secondary,
@@ -798,15 +1115,20 @@ impl SatoriaApp {
         if open_response.clicked() {
             let path = self.manual_path.trim().to_string();
             if path.is_empty() {
-                self.status = Some("Введите путь к файлу".to_string());
+                self.status = Some("Введите путь к файлу или к папке".to_string());
             } else {
-                self.pending_file = Some(PathBuf::from(path));
+                let candidate = PathBuf::from(path);
+                if candidate.is_dir() {
+                    self.add_folder(&candidate);
+                } else {
+                    self.pending_file = Some(candidate);
+                }
             }
         }
         if icon_at(ui, folder_rect, ui.scope_id().with("open"), Icon::Folder, button_size, &palette, false)
             .clicked()
         {
-            self.open_file_dialog();
+            self.open_folder_dialog();
         }
         let settings_rect = Rect::from_min_size(
             Pos2::new(
@@ -891,6 +1213,81 @@ impl SatoriaApp {
             self.pending_file = Some(path);
         }
     }
+
+    /// Диалог выбора папки с музыкой.
+    fn open_folder_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+            self.add_folder(&path);
+        }
+    }
+
+    /// Просканировать папку и добавить её в библиотеку.
+    ///
+    /// Сканирование идёт в отдельном потоке: окно остаётся отзывчивым,
+    /// а результат подхватывается в следующем кадре.
+    pub fn add_folder(&mut self, path: &Path) {
+        let folder = path.to_path_buf();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("satoria-scan".to_string())
+            .spawn(move || {
+                let mut library = Library::new();
+                let result = library::scan_folder(&folder, &mut library);
+                let _ = sender.send((result, library));
+            });
+        match spawned {
+            Ok(_) => {
+                self.scan_result = Some(receiver);
+                self.status = Some("сканирование папки…".to_string());
+            }
+            Err(error) => {
+                self.status = Some(format!("сканирование не запущено: {error}"));
+            }
+        }
+    }
+
+    /// Забрать результат фонового сканирования, если он готов.
+    fn collect_scan_result(&mut self) {
+        let Some(receiver) = &self.scan_result else {
+            return;
+        };
+        let Ok((result, library)) = receiver.try_recv() else {
+            return;
+        };
+        self.scan_result = None;
+        match result {
+            Ok(()) => {
+                for track in library.tracks {
+                    if !self.library.tracks.iter().any(|item| item.path == track.path) {
+                        self.library.tracks.push(track);
+                    }
+                }
+                for (path, reason) in library.skipped {
+                    self.library.skipped.push((path, reason));
+                }
+                if !self
+                    .library
+                    .folders
+                    .iter()
+                    .any(|existing| existing == &library.folders[0])
+                {
+                    self.library.folders.extend(library.folders.clone());
+                }
+                self.library.rebuild();
+                let skipped = self.library.skipped.len();
+                self.status = Some(format!(
+                    "треков: {}{}",
+                    self.library.len(),
+                    if skipped > 0 {
+                        format!(", пропущено: {skipped}")
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+            Err(reason) => self.status = Some(reason),
+        }
+    }
 }
 
 impl eframe::App for SatoriaApp {
@@ -915,6 +1312,7 @@ impl eframe::App for SatoriaApp {
             let ctx = ui.ctx().clone();
             self.open_path(&ctx, &path);
         }
+        self.collect_scan_result();
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)

@@ -1,0 +1,48 @@
+task_id: 002-satoria-visual-core
+oracle:
+  path: bin/check-visual-core.sh
+  command: bash bin/check-visual-core.sh
+  sha256: ce6bc25c8566b5fd83c729a25da383d5b87e6302c7d83afec73d1e1acc0ca8cf
+  recorded_at: '2026-12-07T10:54:23+00:00'
+red_output: 'bash: bin/check-visual-core.sh: No such file or directory
+
+  (на чистой основной ветке задачи скрипта-оракула ещё нет: ни сборки,
+
+  ни тестов, ни проверок метаданных, палитры и установки)'
+passability: 'После реализации задачи скрипт проходит целиком на этой машине:
+
+  cargo build --release собирает крейт, cargo test --all-targets зелёный,
+
+  `satoria --info tests/fixtures/tone.wav` отдаёт JSON с частотой 44100 Гц
+
+  и длительностью больше 1.9 с, `satoria --palette tests/fixtures/cover.png`
+
+  отдаёт контраст акцента не ниже 3.0 и текста не ниже 4.5,
+
+  `make install DESTDIR=... PREFIX=/usr` кладёт бинарь, .desktop и иконку,
+
+  а `git ls-files` не содержит входных материалов. Прогон проверен
+
+  локально: все шесть шагов оракула проходят, код возврата 0.'
+records:
+- id: O002_full_check
+  red_output: 'bash: bin/check-visual-core.sh: No such file or directory
+
+    (на чистой основной ветке задачи скрипта-оракула ещё нет: ни сборки,
+
+    ни тестов, ни проверок метаданных, палитры и установки)'
+  passability: 'После реализации задачи скрипт проходит целиком на этой машине:
+
+    cargo build --release собирает крейт, cargo test --all-targets зелёный,
+
+    `satoria --info tests/fixtures/tone.wav` отдаёт JSON с частотой 44100 Гц
+
+    и длительностью больше 1.9 с, `satoria --palette tests/fixtures/cover.png`
+
+    отдаёт контраст акцента не ниже 3.0 и текста не ниже 4.5,
+
+    `make install DESTDIR=... PREFIX=/usr` кладёт бинарь, .desktop и иконку,
+
+    а `git ls-files` не содержит входных материалов. Прогон проверен
+
+    локально: все шесть шагов оракула проходят, код возврата 0.'

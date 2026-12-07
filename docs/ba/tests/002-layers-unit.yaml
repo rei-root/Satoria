@@ -1,0 +1,152 @@
+# Слой unit задачи 002-satoria-visual-core.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T002_unit_palette_contrast
+  layer: unit
+  covers: [R1, R8, R9, R16]
+  file: tests/unit/test_theme.py
+  fn: test_palette_text_contrast_meets_wcag_aa
+- id: T002_unit_ensure_contrast
+  layer: unit
+  covers: [R9]
+  file: tests/unit/test_theme.py
+  fn: test_ensure_contrast_raises_ratio_to_threshold
+- id: T002_unit_accent_from_cover
+  layer: unit
+  covers: [R8, R9]
+  file: tests/unit/test_theme.py
+  fn: test_accent_from_pixels_follows_dominant_hue
+- id: T002_unit_text_on_accent
+  layer: unit
+  covers: [R9]
+  file: tests/unit/test_theme.py
+  fn: test_text_on_accent_picks_readable_variant
+- id: T002_unit_breakpoints
+  layer: unit
+  covers: [R4, AC6]
+  file: tests/unit/test_layout.py
+  fn: test_breakpoints_split_by_width
+- id: T002_unit_wide_layout
+  layer: unit
+  covers: [R4]
+  file: tests/unit/test_layout.py
+  fn: test_wide_layout_keeps_side_panel_and_more_bands
+- id: T002_unit_cover_size
+  layer: unit
+  covers: [R4]
+  file: tests/unit/test_layout.py
+  fn: test_cover_size_never_collapses
+- id: T002_unit_particle_capacity
+  layer: unit
+  covers: [R15]
+  file: tests/unit/test_particles.py
+  fn: test_capacity_is_respected
+- id: T002_unit_particles_inside
+  layer: unit
+  covers: [R1]
+  file: tests/unit/test_particles.py
+  fn: test_particles_stay_inside_rect
+- id: T002_unit_particle_alpha
+  layer: unit
+  covers: [R10]
+  file: tests/unit/test_particles.py
+  fn: test_alpha_fades_in_and_out
+- id: T002_unit_particles_deterministic
+  layer: unit
+  covers: [R1]
+  file: tests/unit/test_particles.py
+  fn: test_same_seed_gives_same_layer
+- id: T002_unit_quality_fps
+  layer: unit
+  covers: [R15, AC7]
+  file: tests/unit/test_player.py
+  fn: test_quality_reduces_fps_and_particles
+- id: T002_unit_spectrum_bands
+  layer: unit
+  covers: [R7, R15]
+  file: tests/unit/test_player.py
+  fn: test_spectrum_bands_shrink_with_quality
+- id: T002_unit_cli_parsing
+  layer: unit
+  covers: [R13, R16]
+  file: tests/unit/test_player.py
+  fn: test_command_line_parsing
+- id: T002_unit_source_contract
+  layer: unit
+  covers: [R14, AC11]
+  file: tests/unit/test_player.py
+  fn: test_source_contract_is_stable
+- id: T002_unit_decoder_samples
+  layer: unit
+  covers: [R5, AC2]
+  file: tests/unit/test_audio.py
+  fn: test_decoder_produces_samples
+- id: T002_unit_probe_metadata
+  layer: unit
+  covers: [R5, R6]
+  file: tests/unit/test_audio.py
+  fn: test_wav_probe_reads_duration_and_rate
+- id: T002_unit_missing_file
+  layer: unit
+  covers: [R11, AC8]
+  file: tests/unit/test_audio.py
+  fn: test_missing_file_is_reported_as_error
+- id: T002_unit_cover_embedded
+  layer: unit
+  covers: [R6]
+  file: tests/unit/test_audio.py
+  fn: test_cover_resolution_order
+- id: T002_unit_cover_placeholder
+  layer: unit
+  covers: [R6, AC3]
+  file: tests/unit/test_audio.py
+  fn: test_cover_without_source_is_placeholder
+- id: T002_unit_analysis
+  layer: unit
+  covers: [R7, AC4]
+  file: tests/unit/test_audio.py
+  fn: test_analysis_reacts_to_signal
+- id: T002_unit_engine_clamps
+  layer: unit
+  covers: [R5]
+  file: tests/unit/test_audio.py
+  fn: test_engine_clamps_volume_and_speed
+- id: T002_unit_motion_setting
+  layer: unit
+  covers: [R10]
+  file: tests/unit/test_audio.py
+  fn: test_motion_setting_is_read
+- id: T002_unit_no_video_deps
+  layer: unit
+  covers: [R2]
+  file: tests/unit/test_dependencies.py
+  fn: test_no_video_dependencies
+- id: T002_unit_no_network_deps
+  layer: unit
+  covers: [R3, R16]
+  file: tests/unit/test_dependencies.py
+  fn: test_no_network_dependencies
+- id: T002_unit_window_backends
+  layer: unit
+  covers: [R16, AC1]
+  file: tests/unit/test_dependencies.py
+  fn: test_window_backends_cover_x11_and_wayland
+- id: T002_unit_fonts_bundled
+  layer: unit
+  covers: [R12]
+  file: tests/unit/test_dependencies.py
+  fn: test_fonts_are_bundled_with_licenses
+- id: T002_unit_ui_language
+  layer: unit
+  covers: [R16, AC10]
+  file: tests/unit/test_dependencies.py
+  fn: test_ui_language_is_russian
+- id: T002_unit_manual_path
+  layer: unit
+  covers: [R13]
+  file: tests/unit/test_dependencies.py
+  fn: test_manual_path_input_is_available
+- id: T002_unit_source_doc
+  layer: unit
+  covers: [R14, AC11]
+  file: tests/unit/test_dependencies.py
+  fn: test_music_source_contract_is_documented

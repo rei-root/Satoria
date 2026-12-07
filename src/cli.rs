@@ -27,6 +27,11 @@ pub enum Command {
         /// Путь к изображению обложки.
         path: PathBuf,
     },
+    /// Просканировать папку и вывести индекс библиотеки в JSON.
+    Scan {
+        /// Путь к папке с музыкой.
+        path: PathBuf,
+    },
 }
 
 /// Текст справки.
@@ -37,6 +42,7 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria [ТРЕК]                 открыть окно, при желании сразу с треком
     satoria --info <ФАЙЛ>         метаданные трека в JSON
     satoria --palette <ОБЛОЖКА>   акцент и контрасты по обложке в JSON
+    satoria --scan <ПАПКА>        индекс библиотеки по папке в JSON
     satoria --version             версия
     satoria --help                эта справка
 ";
@@ -58,6 +64,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--palette" => {
                 let value = iter.next().ok_or("--palette требует путь к обложке")?;
                 return Ok(Command::Palette {
+                    path: PathBuf::from(value),
+                });
+            }
+            "--scan" => {
+                let value = iter.next().ok_or("--scan требует путь к папке")?;
+                return Ok(Command::Scan {
                     path: PathBuf::from(value),
                 });
             }
@@ -110,6 +122,12 @@ mod tests {
             parse(&args(&["--palette", "/tmp/a.png"])).unwrap(),
             Command::Palette {
                 path: PathBuf::from("/tmp/a.png")
+            }
+        );
+        assert_eq!(
+            parse(&args(&["--scan", "/tmp/music"])).unwrap(),
+            Command::Scan {
+                path: PathBuf::from("/tmp/music")
             }
         );
     }

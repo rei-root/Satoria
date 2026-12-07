@@ -8,8 +8,11 @@ mod cli;
 mod cover;
 mod icons;
 mod layout;
+mod library;
 mod motion;
 mod particles;
+mod playlist;
+mod queue;
 mod render;
 mod source;
 mod state;
@@ -19,7 +22,7 @@ mod viz;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,8 +45,59 @@ fn main() -> ExitCode {
         }
         cli::Command::Info { path } => info(&path),
         cli::Command::Palette { path } => palette(&path),
+        cli::Command::Scan { path } => scan(&path),
         cli::Command::Run { file } => run(file),
     }
+}
+
+/// Индекс библиотеки по папке в JSON.
+fn scan(path: &Path) -> ExitCode {
+    let mut library = library::Library::new();
+    if let Err(error) = library::scan_folder(path, &mut library) {
+        eprintln!("satoria: {error}");
+        return ExitCode::from(2);
+    }
+    let tracks: Vec<Value> = library
+        .tracks
+        .iter()
+        .map(|track| {
+            json!({
+                "path": track.path.to_string_lossy(),
+                "title": track.title,
+                "artist": track.artist,
+                "album": track.album,
+                "track_number": track.track_number,
+                "duration_seconds": track.duration.as_secs_f64(),
+                "artwork": track.artwork.map(|kind| kind.label()),
+            })
+        })
+        .collect();
+    let albums: Vec<Value> = library
+        .albums
+        .values()
+        .map(|album| {
+            json!({
+                "name": album.name,
+                "artist": album.artist,
+                "tracks": album.tracks.len(),
+            })
+        })
+        .collect();
+    let artists: Vec<String> = library.artists.keys().cloned().collect();
+    let skipped: Vec<Value> = library
+        .skipped
+        .iter()
+        .map(|(path, reason)| json!({ "path": path.to_string_lossy(), "reason": reason }))
+        .collect();
+    let value = json!({
+        "folder": path.to_string_lossy(),
+        "tracks": tracks,
+        "albums": albums,
+        "artists": artists,
+        "skipped": skipped,
+    });
+    println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    ExitCode::SUCCESS
 }
 
 /// Метаданные трека в JSON.
@@ -131,7 +185,12 @@ fn run(file: Option<PathBuf>) -> ExitCode {
         Box::new(move |cc| {
             let mut application = app::SatoriaApp::new(cc);
             if let Some(path) = &start {
-                application.open_path(&cc.egui_ctx, path);
+                if path.is_dir() {
+                    // Аргумент-папка: сразу сканируем её в библиотеку.
+                    application.add_folder(path);
+                } else {
+                    application.open_path(&cc.egui_ctx, path);
+                }
             }
             Ok(Box::new(application))
         }),

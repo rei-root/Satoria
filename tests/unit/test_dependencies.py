@@ -62,6 +62,13 @@ def test_ui_language_is_russian(binary: Path):
         assert label in source, f"русская подпись «{label}» не найдена"
 
 
+def test_manual_path_input_is_available(project_root: Path):
+    """Рядом с системным диалогом есть ручной ввод пути (R13)."""
+    source = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    assert "путь к файлу" in source
+    assert "Открыть" in source
+
+
 def test_music_source_contract_is_documented(project_root: Path):
     """Контракт источника описан в документации (R14, AC11)."""
     document = (project_root / "docs" / "architecture" / "music-source.md").read_text(
