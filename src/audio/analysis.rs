@@ -2,6 +2,7 @@
 //!
 //! Требования: R7 (визуализация по реальному сигналу), R15 (расчёт вне UI-потока).
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use rustfft::num_complex::Complex;
@@ -14,6 +15,14 @@ pub const WAVE_COLUMNS: usize = 240;
 /// Число полос спектра.
 pub const SPECTRUM_BANDS: usize = 64;
 
+/// Шаг сетки оценки темпа: примерно 11,6 мс при 44,1 кГц.
+pub const TEMPO_HOP: usize = 512;
+
+/// Границы темпа, ударов в минуту.
+pub const TEMPO_MIN: f32 = 60.0;
+/// Верхняя граница темпа.
+pub const TEMPO_MAX: f32 = 190.0;
+
 /// Кадр анализа: всё, что нужно нарисовать.
 #[derive(Clone, Debug, Default)]
 pub struct AnalysisFrame {
@@ -23,6 +32,143 @@ pub struct AnalysisFrame {
     pub spectrum: Vec<f32>,
     /// Энергия сигнала 0..1 — для реакции декоративного слоя.
     pub energy: f32,
+    /// Оценка темпа, ударов в минуту; 0 — темп не определён.
+    pub tempo_bpm: f32,
+}
+
+/// Оценщик темпа: энергия нижних полос и автокорреляция переходов.
+///
+/// Требование R8: темп трека определяется по сигналу — из энергии нижних
+/// полос получается огибающая переходов, а её автокорреляция даёт период
+/// ударов.
+pub struct TempoTracker {
+    /// Накопленные сэмплы текущего окна.
+    pending: Vec<f32>,
+    /// Энергия низких частот по сетке.
+    energy: VecDeque<f32>,
+    /// Огибающая переходов: рост энергии.
+    onsets: VecDeque<f32>,
+    /// Последняя оценка темпа, BPM.
+    bpm: f32,
+    /// Частота сэмплов файла.
+    rate: u32,
+}
+
+impl Default for TempoTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TempoTracker {
+    /// Новый оценщик темпа.
+    pub fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            energy: VecDeque::new(),
+            onsets: VecDeque::new(),
+            bpm: 0.0,
+            rate: 44_100,
+        }
+    }
+
+    /// Обработать блок сэмплов; вернуть оценку темпа, BPM.
+    ///
+    /// Темп сглаживается: он не должен прыгать между кадрами.
+    pub fn update(&mut self, samples: &[f32], rate: u32) -> f32 {
+        if rate == 0 {
+            return self.bpm;
+        }
+        self.rate = rate;
+        self.pending.extend_from_slice(samples);
+        // Низкие частоты: однополюсный фильтр около 150 Гц.
+        let alpha = 1.0 - (-2.0 * std::f32::consts::PI * 150.0 / rate as f32).exp();
+        let mut low = 0.0f32;
+        let mut previous = self.energy.back().copied().unwrap_or(0.0);
+        while self.pending.len() >= TEMPO_HOP {
+            let hop: Vec<f32> = self.pending.drain(..TEMPO_HOP).collect();
+            let mut sum = 0.0f32;
+            for sample in hop {
+                low += alpha * (sample - low);
+                sum += low * low;
+            }
+            let energy = (sum / TEMPO_HOP as f32).sqrt();
+            let onset = (energy - previous).max(0.0);
+            previous = energy;
+            self.energy.push_back(energy);
+            self.onsets.push_back(onset);
+        }
+        // История: около восьми секунд.
+        let max_hops = (8.0 * rate as f32 / TEMPO_HOP as f32) as usize;
+        while self.onsets.len() > max_hops {
+            self.onsets.pop_front();
+            self.energy.pop_front();
+        }
+        if let Some(estimate) = self.estimate() {
+            self.bpm = if self.bpm <= 0.0 {
+                estimate
+            } else {
+                self.bpm * 0.7 + estimate * 0.3
+            };
+        }
+        self.bpm
+    }
+
+    /// Оценка темпа по автокорреляции огибающей переходов.
+    fn estimate(&self) -> Option<f32> {
+        let onsets: Vec<f32> = self.onsets.iter().copied().collect();
+        if onsets.len() < 64 {
+            return None;
+        }
+        let mean = onsets.iter().sum::<f32>() / onsets.len() as f32;
+        let centred: Vec<f32> = onsets.iter().map(|value| value - mean).collect();
+        let hop_seconds = TEMPO_HOP as f32 / self.rate as f32;
+        let min_lag = (((60.0 / TEMPO_MAX) / hop_seconds).round() as usize).max(2);
+        let max_lag = (((60.0 / TEMPO_MIN) / hop_seconds).round() as usize)
+            .min(centred.len() / 2);
+        if max_lag <= min_lag {
+            return None;
+        }
+        let mut scores = Vec::with_capacity(max_lag - min_lag + 1);
+        let mut best_score = 0.0f32;
+        for lag in min_lag..=max_lag {
+            let mut sum = 0.0f32;
+            for index in 0..(centred.len() - lag) {
+                sum += centred[index] * centred[index + lag];
+            }
+            let score = sum / (centred.len() - lag) as f32;
+            scores.push(score);
+            if score > best_score {
+                best_score = score;
+            }
+        }
+        if best_score <= 0.0 {
+            return None;
+        }
+        // Берём самый короткий период с почти таким же результатом: иначе
+        // выигрывают удвоенные периоды.
+        let mut best_lag = min_lag;
+        for (index, score) in scores.iter().enumerate() {
+            if *score >= best_score * 0.85 {
+                best_lag = min_lag + index;
+                break;
+            }
+        }
+        let bpm = 60.0 / (best_lag as f32 * hop_seconds);
+        if (TEMPO_MIN..=TEMPO_MAX).contains(&bpm) {
+            Some(bpm)
+        } else {
+            None
+        }
+    }
+
+    /// Множитель скорости визуала: 120 BPM — единица.
+    pub fn tempo_factor(bpm: f32) -> f32 {
+        if bpm <= 0.0 {
+            return 1.0;
+        }
+        (bpm / 120.0).clamp(0.5, 1.75)
+    }
 }
 
 /// Анализатор сигнала.
@@ -30,17 +176,23 @@ pub struct Analyzer {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
     spectrum: Vec<f32>,
+    /// Оценщик темпа.
+    tempo: TempoTracker,
+    /// Последняя оценка темпа.
+    tempo_bpm: f32,
+    /// Частота сэмплов файла.
+    rate: u32,
 }
 
 impl Default for Analyzer {
     fn default() -> Self {
-        Self::new()
+        Self::new(44_100)
     }
 }
 
 impl Analyzer {
     /// Новый анализатор с планом FFT и окном Ханна.
-    pub fn new() -> Self {
+    pub fn new(rate: u32) -> Self {
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(FFT_SIZE);
         let mut window = Vec::with_capacity(FFT_SIZE);
@@ -55,6 +207,9 @@ impl Analyzer {
             fft,
             window,
             spectrum: vec![0.0; SPECTRUM_BANDS],
+            tempo: TempoTracker::new(),
+            tempo_bpm: 0.0,
+            rate: rate.max(1),
         }
     }
 
@@ -63,10 +218,12 @@ impl Analyzer {
         let waveform = waveform_peaks(samples, WAVE_COLUMNS);
         let spectrum = self.spectrum(samples);
         let energy = spectrum.iter().sum::<f32>() / spectrum.len().max(1) as f32;
+        self.tempo_bpm = self.tempo.update(samples, self.rate);
         AnalysisFrame {
             waveform,
             spectrum,
             energy: energy.clamp(0.0, 1.0),
+            tempo_bpm: self.tempo_bpm,
         }
     }
 
@@ -158,7 +315,7 @@ mod tests {
 
     #[test]
     fn tone_gives_nonzero_spectrum() {
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new(44_100);
         let rate = 44100.0;
         let tone = 440.0;
         let samples: Vec<f32> = (0..4096)
@@ -174,7 +331,7 @@ mod tests {
 
     #[test]
     fn spectrum_is_smoothed_between_frames() {
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new(44_100);
         let samples: Vec<f32> = (0..4096)
             .map(|index| ((index as f32) * 0.05).sin() * 0.4)
             .collect();
@@ -188,8 +345,40 @@ mod tests {
 
     #[test]
     fn short_input_does_not_panic() {
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new(44_100);
         let frame = analyzer.analyze(&[0.1, 0.2]);
         assert_eq!(frame.waveform.len(), WAVE_COLUMNS);
+    }
+
+    #[test]
+    fn click_track_gives_its_tempo() {
+        // Щелчки раз в 0,5 секунды — 120 BPM: оценка темпа должна найти их.
+        let rate = 44_100u32;
+        let mut analyzer = Analyzer::new(rate);
+        let mut samples = vec![0.0f32; rate as usize * 8];
+        for beat in 0..16usize {
+            let start = beat * rate as usize / 2;
+            for index in 0..2000 {
+                samples[start + index] = (index as f32 * 0.08).sin() * 0.9;
+            }
+        }
+        let mut bpm = 0.0;
+        for chunk in samples.chunks(4096) {
+            let frame = analyzer.analyze(chunk);
+            bpm = frame.tempo_bpm;
+        }
+        assert!(
+            (bpm - 120.0).abs() < 8.0,
+            "темп должен быть около 120 BPM, получили {bpm}"
+        );
+    }
+
+    #[test]
+    fn tempo_factor_scales_with_speed() {
+        assert!((TempoTracker::tempo_factor(60.0) - 0.5).abs() < 0.01);
+        assert!((TempoTracker::tempo_factor(120.0) - 1.0).abs() < 0.01);
+        assert!(TempoTracker::tempo_factor(180.0) > 1.4);
+        // Без оценки темпа визуал идёт обычной скоростью.
+        assert!((TempoTracker::tempo_factor(0.0) - 1.0).abs() < 0.01);
     }
 }

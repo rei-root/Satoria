@@ -1,9 +1,31 @@
 //! Декоративный слой: медленно плывущие светящиеся точки и крестики.
 //!
-//! Требования: R1 (декоративный слой), R10 (при «уменьшить анимацию» частицы
-//! замирают), R15 (плотность частиц зависит от качества и размера окна).
+//! Требования: R1 (декоративный слой), R5 (плавная анимация независимо от
+//! фокуса окна), R10 (при «уменьшить анимацию» частицы замирают), R15
+//! (плотность частиц зависит от качества и размера окна).
+//!
+//! Движение частиц — функция времени, а не интеграл по кадрам: позиция
+//! выводится из момента появления и скорости, поэтому пропущенный кадр не
+//! вызывает скачка.
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
+
+/// Отражение значения внутрь отрезка: треугольная волна.
+///
+/// Частица выходит за край и возвращается — без изменения скорости, поэтому
+/// движение остаётся гладким.
+fn reflect(value: f32, min: f32, max: f32) -> f32 {
+    let span = (max - min).max(0.001);
+    let mut shifted = (value - min) % (2.0 * span);
+    if shifted < 0.0 {
+        shifted += 2.0 * span;
+    }
+    if shifted <= span {
+        min + shifted
+    } else {
+        max - (shifted - span)
+    }
+}
 
 /// Детерминированный генератор: одинаковое зерно — одинаковая картинка.
 #[derive(Clone, Debug)]
@@ -45,6 +67,10 @@ impl Rng {
 pub struct Particle {
     /// Текущая позиция.
     pub pos: Pos2,
+    /// Позиция в момент появления.
+    pub origin: Pos2,
+    /// Момент появления, секунды.
+    pub born: f32,
     /// Скорость движения.
     pub vel: Vec2,
     /// Остаток жизни, секунды.
@@ -76,6 +102,7 @@ pub struct Particles {
     items: Vec<Particle>,
     rng: Rng,
     capacity: usize,
+    /// Момент последнего обновления, секунды.
     time: f32,
 }
 
@@ -106,56 +133,53 @@ impl Particles {
         self.items.is_empty()
     }
 
-    fn spawn(&mut self, rect: Rect, energy: f32) {
+    fn spawn(&mut self, rect: Rect, energy: f32, tempo: f32, time: f32) {
         let pos = Pos2::new(
             self.rng.range(rect.left(), rect.right()),
             self.rng.range(rect.top(), rect.bottom()),
         );
         let angle = self.rng.range(0.0, std::f32::consts::TAU);
-        let speed = self.rng.range(3.0, 11.0);
+        // Темп трека ускоряет частицы: быстрый трек — быстрое движение.
+        let speed = self.rng.range(3.0, 11.0) * tempo.clamp(0.5, 2.0);
+        let life = self.rng.range(3.0, 9.0);
         let particle = Particle {
             pos,
+            origin: pos,
+            born: time,
             vel: Vec2::new(angle.cos() * speed, angle.sin() * speed - 4.0 - energy * 6.0),
-            life: self.rng.range(3.0, 9.0),
-            max_life: 9.0,
+            life,
+            max_life: life,
             size: self.rng.range(0.9, 2.3),
             accent_mix: self.rng.next_f32(),
             cross: self.rng.next_f32() > 0.82,
         };
-        let mut particle = particle;
-        particle.max_life = particle.life;
         self.items.push(particle);
     }
 
-    /// Двинуть частицы на `dt` секунд. `energy` — энергия музыки в диапазоне 0..1.
-    pub fn update(&mut self, dt: f32, rect: Rect, energy: f32) {
-        let dt = dt.clamp(0.0, 0.1);
-        self.time += dt;
+    /// Пересчитать частицы на момент `time`.
+    ///
+    /// `energy` — энергия музыки в диапазоне 0..1. Позиция частицы — функция
+    /// времени с момента появления, поэтому пропущенный кадр не сдвигает
+    /// картинку: частица оказывается там, где была бы и при нормальном
+    /// темпе кадров.
+    pub fn update(&mut self, time: f32, rect: Rect, energy: f32, tempo: f32) {
+        self.time = time;
         while self.items.len() < self.capacity {
-            self.spawn(rect, energy);
+            self.spawn(rect, energy, tempo, time);
         }
-        let sway = (self.time * 0.6).sin() * 3.0;
+        let sway = (time * 0.6).sin() * 3.0;
         for particle in self.items.iter_mut() {
-            particle.life -= dt;
-            particle.pos.x += (particle.vel.x + sway) * dt;
-            particle.pos.y += particle.vel.y * dt;
-            // Частицы мягко отталкиваются от краёв и возвращаются внутрь.
-            if particle.pos.x < rect.left() || particle.pos.x > rect.right() {
-                particle.vel.x = -particle.vel.x;
-                particle.pos.x = particle.pos.x.clamp(rect.left(), rect.right());
-            }
-            if particle.pos.y < rect.top() {
-                particle.pos.y = rect.top();
-                particle.vel.y = particle.vel.y.abs() * 0.5 + 4.0;
-            }
-            if particle.pos.y > rect.bottom() {
-                particle.pos.y = rect.bottom();
-                particle.vel.y = -particle.vel.y.abs() * 0.5 - 4.0;
-            }
+            let age = (time - particle.born).max(0.0);
+            particle.life = particle.max_life - age;
+            let raw = particle.origin + particle.vel * age;
+            particle.pos = Pos2::new(
+                reflect(raw.x + sway, rect.left(), rect.right()),
+                reflect(raw.y, rect.top(), rect.bottom()),
+            );
         }
         self.items.retain(|particle| particle.life > 0.0);
         while self.items.len() < self.capacity {
-            self.spawn(rect, energy);
+            self.spawn(rect, energy, tempo, time);
         }
     }
 
@@ -212,8 +236,8 @@ mod tests {
         let mut b = Particles::new(42);
         a.set_capacity(20);
         b.set_capacity(20);
-        a.update(0.016, rect(), 0.5);
-        b.update(0.016, rect(), 0.5);
+        a.update(0.016, rect(), 0.5, 1.0);
+        b.update(0.016, rect(), 0.5, 1.0);
         let pa: Vec<(Pos2, f32)> = a.items.iter().map(|p| (p.pos, p.life)).collect();
         let pb: Vec<(Pos2, f32)> = b.items.iter().map(|p| (p.pos, p.life)).collect();
         assert_eq!(pa, pb);
@@ -224,7 +248,7 @@ mod tests {
         let mut particles = Particles::new(7);
         particles.set_capacity(30);
         for _ in 0..20 {
-            particles.update(0.016, rect(), 0.2);
+            particles.update(0.016, rect(), 0.2, 1.0);
         }
         assert!(particles.len() <= 30, "частиц {}", particles.len());
         assert!(particles.len() > 0);
@@ -234,8 +258,8 @@ mod tests {
     fn particles_stay_inside_rect() {
         let mut particles = Particles::new(3);
         particles.set_capacity(40);
-        for _ in 0..200 {
-            particles.update(0.05, rect(), 0.9);
+        for step in 0..200 {
+            particles.update(step as f32 * 0.05, rect(), 0.9, 1.0);
         }
         for particle in &particles.items {
             assert!(particle.pos.x >= rect().left() - 0.5 && particle.pos.x <= rect().right() + 0.5);
@@ -249,17 +273,37 @@ mod tests {
         let mut loud = Particles::new(11);
         calm.set_capacity(24);
         loud.set_capacity(24);
-        calm.update(0.05, rect(), 0.0);
-        loud.update(0.05, rect(), 1.0);
+        calm.update(0.05, rect(), 0.0, 1.0);
+        loud.update(0.05, rect(), 1.0, 1.0);
         let calm_speed: f32 = calm.items.iter().map(|p| p.vel.length()).sum();
         let loud_speed: f32 = loud.items.iter().map(|p| p.vel.length()).sum();
         assert!(loud_speed > calm_speed, "calm={calm_speed} loud={loud_speed}");
     }
 
     #[test]
+    fn skipped_frame_does_not_shift_the_picture() {
+        // Пропущенный кадр не должен сдвигать частицы: позиция выводится из
+        // времени, а не накапливается по кадрам.
+        let mut smooth = Particles::new(5);
+        let mut skipped = Particles::new(5);
+        smooth.set_capacity(16);
+        skipped.set_capacity(16);
+        smooth.update(0.0, rect(), 0.5, 1.0);
+        skipped.update(0.0, rect(), 0.5, 1.0);
+        smooth.update(1.0, rect(), 0.5, 1.0);
+        skipped.update(0.5, rect(), 0.5, 1.0);
+        skipped.update(1.0, rect(), 0.5, 1.0);
+        let smooth_pos: Vec<Pos2> = smooth.items.iter().map(|p| p.pos).collect();
+        let skipped_pos: Vec<Pos2> = skipped.items.iter().map(|p| p.pos).collect();
+        assert_eq!(smooth_pos, skipped_pos);
+    }
+
+    #[test]
     fn alpha_fades_in_and_out() {
         let particle = Particle {
             pos: Pos2::ZERO,
+            origin: Pos2::ZERO,
+            born: 0.0,
             vel: Vec2::ZERO,
             life: 0.0,
             max_life: 4.0,

@@ -76,8 +76,9 @@ pub struct SatoriaApp {
     status: Option<String>,
     quality: Quality,
     frame_times: VecDeque<f32>,
+    /// Момент запуска: от него считается фаза анимации.
+    started: Instant,
     last_frame: Instant,
-    elapsed: f32,
     last_rect: Rect,
     reduce_motion: bool,
     show_settings: bool,
@@ -113,6 +114,8 @@ pub struct SatoriaApp {
     fullscreen: bool,
     /// Когда последний раз сохранялись настройки.
     last_save: Instant,
+    /// Множитель скорости визуала: темп трека и скорость воспроизведения.
+    tempo: f32,
 }
 
 impl SatoriaApp {
@@ -143,8 +146,8 @@ impl SatoriaApp {
             status: None,
             quality: Quality::High,
             frame_times: VecDeque::new(),
+            started: Instant::now(),
             last_frame: Instant::now(),
-            elapsed: 0.0,
             last_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
             reduce_motion,
             show_settings: false,
@@ -164,6 +167,7 @@ impl SatoriaApp {
             settings_dirty: false,
             fullscreen: false,
             last_save: Instant::now(),
+            tempo: 1.0,
         }
     }
 
@@ -264,8 +268,36 @@ impl SatoriaApp {
         self.settings_dirty = true;
     }
 
+    /// Множитель скорости визуала.
+    ///
+    /// Темп берётся из оценки по сигналу, а скорость воспроизведения его
+    /// умножает: на ускоренном треке ритм слышно быстрее.
+    fn tempo_factor(&self) -> f32 {
+        if !self.settings.tempo_reactive {
+            return 1.0;
+        }
+        let bpm = self.engine.analysis().tempo_bpm;
+        let base = crate::audio::analysis::TempoTracker::tempo_factor(bpm);
+        (base * self.engine.speed()).clamp(0.5, 2.5)
+    }
+
+    /// Фаза анимации: монотонное время от запуска.
+    ///
+    /// Фаза не накапливается по кадрам: пропущенный кадр (окно без фокуса,
+    /// сворачивание) не сдвигает картинку — она всегда на своём месте по
+    /// времени.
+    fn elapsed(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
     /// Обновить качество по времени кадра.
+    ///
+    /// Кадры дольше полусекунды — это простой системы, а не просадка:
+    /// такие замеры не должны ронять качество.
     fn update_quality(&mut self, dt: f32) {
+        if dt > 0.5 {
+            return;
+        }
         self.frame_times.push_back(dt);
         while self.frame_times.len() > 60 {
             self.frame_times.pop_front();
@@ -303,7 +335,7 @@ impl SatoriaApp {
                 Vec2::new(rect.width(), wave_height),
             ),
             self.palette.accent,
-            self.elapsed * 0.25,
+            self.elapsed() * 0.25 * self.tempo,
             0.8,
         );
         if !self.reduce_motion {
@@ -954,7 +986,7 @@ impl SatoriaApp {
                 palette.accent_secondary.b(),
                 if playing { 0xB0 } else { 0x70 },
             ),
-            self.elapsed * 0.25,
+            self.elapsed() * 0.25 * self.tempo,
         );
 
         render::panel(painter, rect, 18.0, &palette);
@@ -1086,7 +1118,13 @@ impl SatoriaApp {
                     viz::draw_spectrum(painter, inner, &frame, bands, &palette);
                 }
                 VizMode::Pulse => {
-                    viz::draw_pulse(painter, inner, self.elapsed, frame.energy, &palette);
+                    viz::draw_pulse(
+                        painter,
+                        inner,
+                        self.elapsed() * self.tempo,
+                        frame.energy,
+                        &palette,
+                    );
                 }
             }
         }
@@ -1582,6 +1620,10 @@ impl SatoriaApp {
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
+                ui.checkbox(
+                    &mut self.settings.tempo_reactive,
+                    "Зависимость визуала от темпа",
+                );
                 ui.label(
                     egui::RichText::new(format!("качество: {:?}", self.quality))
                         .font(FontId::proportional(11.0))
@@ -1759,7 +1801,7 @@ impl eframe::App for SatoriaApp {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
         self.last_frame = now;
-        self.elapsed += dt;
+        self.tempo = self.tempo_factor();
         self.update_quality(dt);
         self.handle_hotkeys(ui.ctx());
 
@@ -1770,7 +1812,7 @@ impl eframe::App for SatoriaApp {
             let capacity = (area * self.quality.particle_factor()).clamp(12.0, 90.0) as usize;
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
-            self.particles.update(dt, rect, energy);
+            self.particles.update(self.elapsed(), rect, energy, self.tempo);
         }
 
         if let Some(path) = self.pending_file.take() {

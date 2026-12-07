@@ -472,7 +472,7 @@ struct DecodeContext {
 impl DecodeContext {
     /// Читать файл, пока не попросят остановиться.
     fn run(self, mut decoder: Decoder) {
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new(self.file_rate);
         let mut position = Duration::ZERO;
         loop {
             if self.stop_requested.load(Ordering::Relaxed) {

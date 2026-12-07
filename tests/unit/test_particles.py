@@ -23,3 +23,8 @@ def test_alpha_fades_in_and_out(project_root):
 def test_same_seed_gives_same_layer(project_root):
     """Декоративный слой воспроизводим: одинаковое зерно — одинаковая картинка (R1)."""
     cargo_test(project_root, "particles::tests::same_seed_gives_same_layer")
+
+
+def test_skipped_frame_does_not_shift_the_picture(project_root):
+    """Пропущенный кадр не сдвигает частицы: движение идёт по времени (R5)."""
+    cargo_test(project_root, "particles::tests::skipped_frame_does_not_shift_the_picture")

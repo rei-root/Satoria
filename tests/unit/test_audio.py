@@ -103,3 +103,13 @@ def test_extracted_picture_is_a_decodable_cover(project_root):
 def test_jpeg_cover_is_decoded(project_root):
     """JPEG-обложка декодируется: в mp3 и m4a картинка именно JPEG (R3)."""
     cargo_test(project_root, "cover::tests::jpeg_cover_is_decoded")
+
+
+def test_click_track_gives_its_tempo(project_root):
+    """Темп трека определяется по сигналу: щелчки раз в 0,5 с — это 120 BPM (R8)."""
+    cargo_test(project_root, "audio::analysis::tests::click_track_gives_its_tempo")
+
+
+def test_tempo_factor_scales_with_speed(project_root):
+    """Быстрый трек — быстрее визуал (R8)."""
+    cargo_test(project_root, "audio::analysis::tests::tempo_factor_scales_with_speed")
