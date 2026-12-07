@@ -14,6 +14,7 @@ use egui::{
     TextureHandle, Ui, Vec2,
 };
 
+use crate::audio::analysis::AnalysisFrame;
 use crate::audio::AudioEngine;
 use crate::cover::{self, CoverKind};
 use crate::icons::{Icon, IconSet};
@@ -31,6 +32,9 @@ use crate::viz;
 
 /// Частота кадров декоративной анимации, когда ничего не играет.
 pub const IDLE_ANIMATION_FPS: f32 = 8.0;
+
+/// Время сглаживания кадров анализа, с: визуализация идёт без ступенек.
+pub const VIZ_SMOOTHING: f32 = 0.07;
 
 /// Варианты скорости воспроизведения в выпадающем списке.
 pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -122,6 +126,8 @@ pub struct SatoriaApp {
     motion: Clock,
     /// Время декоративной анимации: стоит, когда движение уменьшено.
     motion_time: f32,
+    /// Сглаженный кадр анализа: визуализация идёт без ступенек.
+    viz_frame: AnalysisFrame,
 }
 
 impl SatoriaApp {
@@ -175,6 +181,7 @@ impl SatoriaApp {
             last_save: Instant::now(),
             motion: Clock::default(),
             motion_time: 0.0,
+            viz_frame: AnalysisFrame::default(),
         }
     }
 
@@ -319,10 +326,12 @@ impl SatoriaApp {
 
     /// Обновить качество по времени кадра.
     ///
-    /// Кадры дольше полусекунды — это простой системы, а не просадка:
-    /// такие замеры не должны ронять качество.
+    /// Кадры длиннее четверти секунды — это простой системы, а не просадка:
+    /// такие замеры не должны ронять качество. Просадка должна быть
+    /// устойчивой, а само качество меняется на одну ступень: иначе частицы
+    /// исчезают на глазах (владелец: «качество не должно меняться на глазах»).
     fn update_quality(&mut self, dt: f32) {
-        if dt > 0.5 {
+        if dt > 0.25 {
             return;
         }
         self.frame_times.push_back(dt);
@@ -334,12 +343,30 @@ impl SatoriaApp {
         }
         let average = self.frame_times.iter().sum::<f32>() / self.frame_times.len() as f32;
         let fps = if average > 0.0 { 1.0 / average } else { 60.0 };
-        let next = if fps < 45.0 {
-            Quality::Low
-        } else if fps < 54.0 {
-            Quality::Medium
-        } else {
-            Quality::High
+        let next = match self.quality {
+            Quality::High => {
+                if fps < 45.0 {
+                    Quality::Medium
+                } else {
+                    Quality::High
+                }
+            }
+            Quality::Medium => {
+                if fps < 40.0 {
+                    Quality::Low
+                } else if fps >= 54.0 {
+                    Quality::High
+                } else {
+                    Quality::Medium
+                }
+            }
+            Quality::Low => {
+                if fps >= 54.0 {
+                    Quality::Medium
+                } else {
+                    Quality::Low
+                }
+            }
         };
         if next != self.quality {
             self.quality = next;
@@ -1332,7 +1359,9 @@ impl SatoriaApp {
     /// Область визуализации и таймлайн.
     fn draw_viz(&mut self, ui: &mut Ui, rect: Rect, metrics: &LayoutMetrics) {
         let palette = self.palette;
-        let frame = self.engine.analysis();
+        // Показываем сглаженный кадр: кадры анализа приходят пачками, и без
+        // сглаживания визуализация идёт ступеньками.
+        let frame = self.viz_frame.clone();
         let label_height = 22.0;
         let panel_rect = Rect::from_min_size(
             rect.min,
@@ -2054,6 +2083,12 @@ impl eframe::App for SatoriaApp {
         self.update_quality(dt);
         self.handle_hotkeys(ui.ctx());
 
+        // Кадры анализа приходят пачками: показываем их сглаженно, иначе
+        // визуализация идёт ступеньками.
+        let current = self.engine.analysis();
+        let viz_alpha = 1.0 - (-dt / VIZ_SMOOTHING).exp();
+        self.viz_frame = self.viz_frame.lerp(&current, viz_alpha);
+
         // Время декоративной анимации: при уменьшенной анимации оно стоит.
         if !self.reduce_motion {
             self.motion_time = self.elapsed();
@@ -2061,8 +2096,11 @@ impl eframe::App for SatoriaApp {
         // Декоративный слой: плотность зависит от площади окна и качества.
         if !self.reduce_motion {
             let rect = self.last_rect;
-            let area = (rect.width() * rect.height()) / 26_000.0;
-            let capacity = (area * self.quality.particle_factor()).clamp(12.0, 90.0) as usize;
+            let area = rect.width() * rect.height();
+            // Плотность частиц по спецификации: 40–80 на большом экране.
+            let capacity = (area / crate::particles::AREA_PER_PARTICLE
+                * self.quality.particle_factor())
+            .clamp(12.0, 90.0) as usize;
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
             self.particles.update(self.motion_time, rect, energy, self.motion.tempo);

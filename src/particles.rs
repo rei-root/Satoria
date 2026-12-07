@@ -10,11 +10,21 @@
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
+/// Диапазон скорости частиц, px/s (спецификация фоновой анимации).
+pub const PARTICLE_SPEED: (f32, f32) = (4.0, 12.0);
+/// Число частиц на большом экране (спецификация: 40–80).
+pub const PARTICLE_COUNT: (usize, usize) = (40, 80);
+/// Площадь окна, приходящаяся на одну частицу.
+pub const AREA_PER_PARTICLE: f32 = 16_200.0;
+
+/// Время, за которым частица проявляется или гаснет, с.
+pub const PRESENCE_TAU: f32 = 0.35;
+
 /// Отражение значения внутрь отрезка: треугольная волна.
 ///
 /// Частица выходит за край и возвращается — без изменения скорости, поэтому
 /// движение остаётся гладким.
-fn reflect(value: f32, min: f32, max: f32) -> f32 {
+pub fn reflect(value: f32, min: f32, max: f32) -> f32 {
     let span = (max - min).max(0.001);
     let mut shifted = (value - min) % (2.0 * span);
     if shifted < 0.0 {
@@ -83,6 +93,12 @@ pub struct Particle {
     pub accent_mix: f32,
     /// Рисовать крестиком, а не точкой.
     pub cross: bool,
+    /// Насколько частица видна: 1 — видна, 0 — гаснет.
+    ///
+    /// Плотность слоя меняется плавно: лишние частицы не исчезают разом,
+    /// а гаснут, а новые проявляются. Поэтому просадка кадров не выглядит
+    /// скачком на глазах.
+    pub presence: f32,
 }
 
 impl Particle {
@@ -90,9 +106,10 @@ impl Particle {
     ///
     /// `phase` идёт от 1 (только что появилась) к 0 (умирает), поэтому
     /// яркость — синус от полупериода: ровно в начале и плавно в ноль.
+    /// Видимость слоя (плотность) добавляется вторым множителем.
     pub fn alpha(&self) -> f32 {
         let phase = (self.life / self.max_life.max(0.001)).clamp(0.0, 1.0);
-        (phase * std::f32::consts::FRAC_PI_2).sin()
+        (phase * std::f32::consts::FRAC_PI_2).sin() * self.presence.clamp(0.0, 1.0)
     }
 }
 
@@ -117,10 +134,12 @@ impl Particles {
         }
     }
 
-    /// Вместимость слоя: сколько частиц одновременно живёт.
+    /// Вместимость слоя: сколько частиц одновременно видно.
+    ///
+    /// Значение — цель, а не мгновенное состояние: лишние частицы гаснут, а
+    /// новые проявляются, поэтому плотность меняется плавно.
     pub fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.clamp(0, 512);
-        self.items.truncate(self.capacity);
     }
 
     /// Текущее число частиц.
@@ -133,29 +152,33 @@ impl Particles {
         self.items.is_empty()
     }
 
-    fn spawn(&mut self, rect: Rect, energy: f32, tempo: f32, time: f32) {
+    fn spawn(&mut self, rect: Rect, energy: f32, tempo: f32, time: f32) -> Particle {
         let pos = Pos2::new(
             self.rng.range(rect.left(), rect.right()),
             self.rng.range(rect.top(), rect.bottom()),
         );
         let angle = self.rng.range(0.0, std::f32::consts::TAU);
         // Темп трека ускоряет частицы: быстрый трек — быстрое движение.
-        let speed = self.rng.range(3.0, 11.0) * tempo.clamp(0.5, 2.0);
+        // Энергия музыки тоже ускоряет: слой оживает вместе с звуком.
+        let energy_factor = 1.0 + energy * 0.25;
+        let speed =
+            self.rng.range(PARTICLE_SPEED.0, PARTICLE_SPEED.1) * tempo.clamp(0.5, 2.0) * energy_factor;
         let life = self.rng.range(3.0, 9.0);
-        let particle = Particle {
+        // Лёгкий подъём: частицы медленно всплывают, как в спецификации.
+        let drift = 1.0;
+        Particle {
             pos,
             origin: pos,
             born: time,
-            vel: Vec2::new(angle.cos() * speed, angle.sin() * speed - 4.0 - energy * 6.0),
+            vel: Vec2::new(angle.cos() * speed, angle.sin() * speed - drift),
             life,
             max_life: life,
             size: self.rng.range(0.9, 2.3),
             accent_mix: self.rng.next_f32(),
             cross: self.rng.next_f32() > 0.82,
-        };
-        self.items.push(particle);
+            presence: 0.0,
+        }
     }
-
     /// Пересчитать частицы на момент `time`.
     ///
     /// `energy` — энергия музыки в диапазоне 0..1. Позиция частицы — функция
@@ -163,9 +186,21 @@ impl Particles {
     /// картинку: частица оказывается там, где была бы и при нормальном
     /// темпе кадров.
     pub fn update(&mut self, time: f32, rect: Rect, energy: f32, tempo: f32) {
+        let dt = (time - self.time).max(0.0);
         self.time = time;
-        while self.items.len() < self.capacity {
-            self.spawn(rect, energy, tempo, time);
+        let target = self.capacity;
+        // Слой держит запас частиц: лишние гаснут, а не исчезают разом.
+        while self.items.len() < target {
+            let mut particle = self.spawn(rect, energy, tempo, time);
+            particle.presence = 0.0;
+            self.items.push(particle);
+        }
+        // Видимость каждой частицы едет к своей цели: у первых — проявление,
+        // у остальных — затухание.
+        let step = 1.0 - (-dt / PRESENCE_TAU).exp();
+        for (index, particle) in self.items.iter_mut().enumerate() {
+            let wanted = if index < target { 1.0 } else { 0.0 };
+            particle.presence += (wanted - particle.presence) * step;
         }
         let sway = (time * 0.6).sin() * 3.0;
         for particle in self.items.iter_mut() {
@@ -178,9 +213,6 @@ impl Particles {
             );
         }
         self.items.retain(|particle| particle.life > 0.0);
-        while self.items.len() < self.capacity {
-            self.spawn(rect, energy, tempo, time);
-        }
     }
 
     /// Нарисовать частицы.
@@ -310,13 +342,56 @@ mod tests {
             size: 1.0,
             accent_mix: 0.5,
             cross: false,
+            presence: 1.0,
         };
         assert!(particle.alpha() < 0.01);
         let mut fresh = particle.clone();
         fresh.life = fresh.max_life;
         assert!(fresh.alpha() > 0.99, "свежая частица должна быть яркой");
-        let mut half = particle.clone();
+        let mut half = fresh.clone();
         half.life = half.max_life / 2.0;
         assert!(half.alpha() > 0.5 && half.alpha() < 0.8);
+    }
+
+    #[test]
+    fn density_changes_gradually() {
+        // Просадка кадров не должна выглядеть скачком: лишние частицы
+        // гаснут, а не исчезают за один кадр.
+        let mut particles = Particles::new(17);
+        particles.set_capacity(40);
+        particles.update(0.0, rect(), 0.3, 1.0);
+        particles.update(0.5, rect(), 0.3, 1.0);
+        let bright = particles
+            .items
+            .iter()
+            .filter(|particle| particle.alpha() > 0.5)
+            .count();
+        assert!(bright > 0, "частицы должны проявляться");
+        particles.set_capacity(4);
+        particles.update(0.6, rect(), 0.3, 1.0);
+        let visible = particles
+            .items
+            .iter()
+            .filter(|particle| particle.alpha() > 0.5)
+            .count();
+        assert!(
+            visible > 4,
+            "лишние частицы не должны исчезать разом: видимых {visible}"
+        );
+    }
+
+    #[test]
+    fn hidden_particles_do_not_count_as_visible() {
+        let mut particles = Particles::new(19);
+        particles.set_capacity(8);
+        for step in 0..40 {
+            particles.update(step as f32 * 0.05, rect(), 0.3, 1.0);
+        }
+        let bright = particles
+            .items
+            .iter()
+            .filter(|particle| particle.alpha() > 0.2)
+            .count();
+        assert!(bright <= 8, "видимых частиц {bright} при вместимости 8");
     }
 }

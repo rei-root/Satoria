@@ -42,6 +42,44 @@ pub struct AnalysisFrame {
     pub tempo_bpm: f32,
 }
 
+impl AnalysisFrame {
+    /// Плавный переход к другому кадру: смешивание по `t` (0..1).
+    ///
+    /// Кадры анализа приходят пачками примерно раз в 90 мс. Показывать их
+    /// как есть — значит видеть ступеньки: визуализация идёт рывками.
+    /// Смешивание соседних кадров делает движение непрерывным.
+    pub fn lerp(&self, other: &Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let waveform = if self.waveform.len() == other.waveform.len() {
+            self.waveform
+                .iter()
+                .zip(other.waveform.iter())
+                .map(|((a_min, a_max), (b_min, b_max))| {
+                    (mix(*a_min, *b_min), mix(*a_max, *b_max))
+                })
+                .collect()
+        } else {
+            other.waveform.clone()
+        };
+        let spectrum = if self.spectrum.len() == other.spectrum.len() {
+            self.spectrum
+                .iter()
+                .zip(other.spectrum.iter())
+                .map(|(a, b)| mix(*a, *b))
+                .collect()
+        } else {
+            other.spectrum.clone()
+        };
+        Self {
+            waveform,
+            spectrum,
+            energy: mix(self.energy, other.energy),
+            tempo_bpm: other.tempo_bpm,
+        }
+    }
+}
+
 /// Оценщик темпа: энергия нижних полос и автокорреляция переходов.
 ///
 /// Требование R8: темп трека определяется по сигналу — из энергии нижних
@@ -358,6 +396,29 @@ mod tests {
         let mut analyzer = Analyzer::new(44_100);
         let frame = analyzer.analyze(&[0.1, 0.2]);
         assert_eq!(frame.waveform.len(), WAVE_COLUMNS);
+    }
+
+    #[test]
+    fn frames_are_interpolated() {
+        // Кадры анализа приходят пачками: между ними показывается промежуточный
+        // кадр, иначе визуализация идёт ступеньками.
+        let mut first = AnalysisFrame::default();
+        first.waveform = vec![(0.0, 0.0); 4];
+        first.spectrum = vec![0.0, 0.2, 0.4, 0.6];
+        first.energy = 0.0;
+        let mut second = AnalysisFrame::default();
+        second.waveform = vec![(1.0, 1.0); 4];
+        second.spectrum = vec![0.2, 0.4, 0.8, 1.0];
+        second.energy = 1.0;
+        let middle = first.lerp(&second, 0.5);
+        assert!((middle.energy - 0.5).abs() < 1e-6);
+        for (index, value) in middle.spectrum.iter().enumerate() {
+            let expected = (first.spectrum[index] + second.spectrum[index]) * 0.5;
+            assert!((value - expected).abs() < 1e-6, "полоса {index}: {value}");
+            assert!(*value > first.spectrum[index] && *value < second.spectrum[index]);
+        }
+        assert!(middle.waveform[0].1 > first.waveform[0].1);
+        assert!(middle.waveform[0].1 < second.waveform[0].1);
     }
 
     #[test]
