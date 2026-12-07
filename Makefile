@@ -41,11 +41,21 @@ check: release
 
 # Пересобрать растр иконок из исходных SVG.
 # Нужен ImageMagick; в сборку приложения он не входит — растр уже в репозитории.
+# Заглушки обложки перекрашиваются в белый: их цвет задаёт акцент темы.
 icons:
 	@mkdir -p assets/icons/png
 	@for file in assets/icons/svg/*.svg; do \
 		name=$$(basename "$$file" .svg); \
-		magick -background none "$$file" -resize 96x96 "assets/icons/png/$$name.png"; \
+		case "$$name" in \
+			satoria_no_cover|satoria_no_cover-mini) \
+				sed -e 's/#FF4FCB/#FFFFFF/g' -e 's/#F4F2FA/#FFFFFF/g' "$$file" > "/tmp/$$name-tint.svg"; \
+				source="/tmp/$$name-tint.svg"; \
+				size=96x96; \
+				[ "$$name" = "satoria_no_cover" ] && size=512x512;; \
+				;; \
+			*) source="$$file"; size=96x96;; \
+		esac; \
+		magick -background none "$$source" -resize $$size "assets/icons/png/$$name.png"; \
 	done
 	@echo "иконки пересобраны: assets/icons/png"
 
