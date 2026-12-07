@@ -229,7 +229,7 @@ impl SatoriaApp {
                     [width as usize, height as usize],
                     &rgba,
                 );
-                let options = egui::TextureOptions::LINEAR;
+                let options = render::texture_options();
                 self.cover_texture = Some(ctx.load_texture("satoria-cover", image, options));
                 self.cover_pixels = Some(rgba);
             }
@@ -902,7 +902,7 @@ impl SatoriaApp {
                         [width as usize, height as usize],
                         &rgba,
                     );
-                    ctx.load_texture(&key, image, egui::TextureOptions::LINEAR)
+                    ctx.load_texture(&key, image, render::texture_options())
                 });
             self.cover_cache.insert(key.clone(), texture);
         }

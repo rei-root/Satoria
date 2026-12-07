@@ -211,6 +211,9 @@ fn run(file: Option<PathBuf>) -> ExitCode {
                 layout::MIN_WINDOW_HEIGHT,
             ])
             .with_title("Satoria"),
+        // Сглаживание геометрии: HUD-контуры, кольцо и ползунки рисуются
+        // тонкими линиями, и без MSAA они выглядят «лесенкой».
+        multisampling: 4,
         ..Default::default()
     };
     let start = file.clone();

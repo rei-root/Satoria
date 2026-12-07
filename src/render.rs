@@ -8,6 +8,14 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind
 
 use crate::theme::Palette;
 
+/// Параметры текстуры: линейная фильтрация с мипмапами.
+///
+/// Мипмапы убирают «лесенку» при уменьшении: иконка 96×96, нарисованная в
+/// 20 пикселей, и обложка в ячейке списка рисуются сглаженно, а не «пикселями».
+pub fn texture_options() -> egui::TextureOptions {
+    egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))
+}
+
 /// Обрезка зоны по видимой области.
 ///
 /// Зона строки не должна выходить за пределы списка: пересечение с видимой
@@ -320,6 +328,14 @@ mod tests {
         let clipped = clipped_zone(inside, visible);
         assert_eq!(clipped.height(), 16.0);
         assert!(clipped.intersect(visible).width() <= clipped.width());
+    }
+
+    #[test]
+    fn texture_options_have_mipmaps() {
+        // Без мипмапов уменьшенная иконка рассыпается на квадраты.
+        let options = texture_options();
+        assert_eq!(options.mipmap_mode, Some(egui::TextureFilter::Linear));
+        assert_eq!(options.minification, egui::TextureFilter::Linear);
     }
 
     #[test]

@@ -8,6 +8,8 @@
 
 use egui::{Color32, Context, Painter, Pos2, Rect, TextureHandle, Vec2};
 
+use crate::render;
+
 /// Значок интерфейса.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -144,8 +146,12 @@ pub struct IconSet {
 
 impl IconSet {
     /// Загрузить иконки в текстуры egui.
+    ///
+    /// Растр иконки — 96×96, а в интерфейсе иконка занимает 15–26 пикселей.
+    /// Мипмапы убирают лесенку: без них уменьшенная иконка рассыпается на
+    /// квадраты (владелец: «текст и обложки выглядят пиксельными»).
     pub fn load(ctx: &Context) -> Self {
-        let options = egui::TextureOptions::LINEAR;
+        let options = render::texture_options();
         let textures = ICONS
             .iter()
             .map(|(icon, bytes, _)| {
