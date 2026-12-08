@@ -54,14 +54,17 @@ pub fn full_uv() -> Rect {
     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
 }
 
-/// Прямоугольник картинки, вписанной в круг, — в координатах текстуры.
+/// Доля обложки, видимая в круге.
 ///
-/// Картинка вписывается в круг по диагонали: её углы касаются окружности, и
-/// вся картинка видна целиком, без искажений и без обрезки по принципу cover.
-pub fn contain_in_disc_uv(source: Vec2) -> Rect {
-    let diagonal = source.length().max(1.0);
-    let size = Vec2::new(source.x / diagonal, source.y / diagonal);
-    Rect::from_center_size(Pos2::new(0.5, 0.5), size)
+/// Круг срезает углы обложки: видна не вся картинка, а её средняя часть.
+/// Вписать картинку в круг по диагонали — значит срезать почти половину
+/// (39 %); натянуть на круг всю картинку — значит срезать только углы
+/// (≈78 %). Пропорции при этом не ломаются: масштаб равномерный.
+pub fn visible_fraction_in_disc(source: Vec2) -> f32 {
+    let width = source.x.max(1.0);
+    let height = source.y.max(1.0);
+    let side = width.min(height);
+    (std::f32::consts::PI * side * side / 4.0) / (width * height)
 }
 
 /// Круг, натянутый на текстуру: рисунок вписан в круг и повёрнут на угол.
@@ -344,31 +347,25 @@ mod tests {
 
     #[test]
     fn cover_fits_the_disc() {
-        // Картинка вписана в круг по диагонали: углы касаются окружности, и
-        // вся обложка видна целиком, без обрезки и без искажений.
-        let square = contain_in_disc_uv(Vec2::new(400.0, 400.0));
-        let ratio = square.width() / square.height();
-        assert!((ratio - 1.0).abs() < 1e-4, "пропорции сломаны: {ratio}");
-        // Диагональ вписанного прямоугольника равна диаметру круга.
-        let diagonal = Vec2::new(square.width(), square.height()).length();
-        assert!(
-            (diagonal - 1.0).abs() < 1e-4,
-            "диагональ вписанной картинки должна равняться диаметру: {diagonal}"
-        );
-        // Широкая обложка: пропорции те же, вписана целиком.
-        let wide = contain_in_disc_uv(Vec2::new(400.0, 200.0));
-        assert!(
-            (wide.width() / wide.height() - 2.0).abs() < 1e-4,
-            "пропорции широкой обложки сломаны"
-        );
-        assert!((Vec2::new(wide.width(), wide.height()).length() - 1.0).abs() < 1e-4);
+        // Круг срезает только углы: видно почти всю обложку, а не её
+        // средний кусок (владелец: «Картинка в нутри должна быть кругом,
+        // просто с меньшим срезом»).
+        let square = visible_fraction_in_disc(Vec2::new(400.0, 400.0));
+        assert!(square >= 0.7, "видно слишком мало обложки: {square}");
+        // Широкая обложка срезается по короткой стороне — видимой части
+        // меньше, чем у квадратной.
+        let wide = visible_fraction_in_disc(Vec2::new(400.0, 200.0));
+        assert!(wide < square, "широкая обложка видна меньше: {wide}");
+    }
 
+    #[test]
+    fn the_disc_mesh_stays_inside_the_circle() {
         // Меш круга не выходит за круг.
         let mesh = disc_mesh(
             Pos2::new(100.0, 100.0),
             40.0,
             0.0,
-            square,
+            full_uv(),
             Color32::WHITE,
             egui::TextureId::default(),
         );
