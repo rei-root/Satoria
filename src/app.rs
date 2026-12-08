@@ -2885,10 +2885,15 @@ impl eframe::App for SatoriaApp {
         }
         self.collect_scan_result();
 
-        // Трек доиграл: если есть следующий альбом — продолжаем.
+        // Трек доиграл: если включён повтор — играем снова, иначе переходим к
+        // следующему альбому (владелец: «повтор трека не работает»).
         if self.engine.finished() && !self.end_handled {
             self.end_handled = true;
-            self.advance_to_next_album();
+            if let Some(key) = self.queue.advance_repeating() {
+                self.play_track_by_key(&key);
+            } else {
+                self.advance_to_next_album();
+            }
         }
 
         egui::CentralPanel::default()

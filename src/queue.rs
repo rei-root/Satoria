@@ -29,7 +29,7 @@ impl RepeatMode {
         match self {
             RepeatMode::Off => "повтор выключен",
             RepeatMode::One => "повтор одного трека",
-            RepeatMode::All => "повтор всей очереди",
+            RepeatMode::All => "повтор альбома",
         }
     }
 }
@@ -144,15 +144,16 @@ impl Queue {
         self.current().cloned()
     }
 
-    /// Следующий трек с учётом перемешивания и повтора.
+    /// Следующий трек по нажатию кнопки «вперёд».
     ///
-    /// `None` означает: очередь закончилась, а повтор выключен.
+    /// Повтор одного трека на кнопку не влияет: кнопка всегда ведёт дальше
+    /// (владелец: «запустить следующий трек я могу»). Повтор всей очереди
+    /// влияет: с последнего трека она возвращает к первому.
+    ///
+    /// `None` означает: в очереди больше нет треков, а повтор выключен.
     pub fn advance(&mut self) -> Option<String> {
         if self.items.is_empty() {
             return None;
-        }
-        if self.repeat == RepeatMode::One {
-            return self.current_key();
         }
         if self.position + 1 < self.items.len() {
             self.position += 1;
@@ -163,6 +164,21 @@ impl Queue {
             return self.current_key();
         }
         None
+    }
+
+    /// Следующий трек после конца текущего: повтор учитывается.
+    ///
+    /// Один трек — играет он же, вся очередь (альбом) — с начала. Повтор
+    /// выключен — переходить некуда, и тогда решает приложение (следующий
+    /// альбом).
+    pub fn advance_repeating(&mut self) -> Option<String> {
+        if self.items.is_empty() {
+            return None;
+        }
+        if self.repeat == RepeatMode::One {
+            return self.current_key();
+        }
+        self.advance()
     }
 
     /// Предыдущий трек.
@@ -303,10 +319,13 @@ mod tests {
 
     #[test]
     fn repeat_one_stays_on_track() {
+        // Повтор одного трека касается конца трека: после него играет тот же
+        // трек (владелец: «повтор трека не работает»). Кнопка «вперёд» при
+        // этом ведёт к следующему треку — повтор её не касается.
         let mut queue = queue_of(3);
         queue.set_repeat(RepeatMode::One);
-        assert_eq!(queue.advance(), Some("/music/0.mp3".to_string()));
-        assert_eq!(queue.advance(), Some("/music/0.mp3".to_string()));
+        assert_eq!(queue.advance_repeating(), Some("/music/0.mp3".to_string()));
+        assert_eq!(queue.advance(), Some("/music/1.mp3".to_string()));
     }
 
     #[test]
@@ -324,6 +343,44 @@ mod tests {
         assert_eq!(queue.retreat(), Some("/music/0.mp3".to_string()));
         queue.set_repeat(RepeatMode::All);
         assert_eq!(queue.retreat(), Some("/music/2.mp3".to_string()));
+    }
+
+    #[test]
+    fn repeat_one_repeats_the_same_track() {
+        // Повтор одного трека: после конца трека играет он же (владелец:
+        // «повтор трека не работает»).
+        let mut queue = queue_of(2);
+        queue.set_repeat(RepeatMode::One);
+        assert_eq!(queue.advance_repeating(), Some("/music/0.mp3".to_string()));
+        assert_eq!(queue.advance_repeating(), Some("/music/0.mp3".to_string()));
+        // Ручная кнопка «вперёд» при «повторе одного» всё равно ведёт дальше.
+        assert_eq!(queue.advance(), Some("/music/1.mp3".to_string()));
+    }
+
+    #[test]
+    fn repeat_all_starts_the_queue_over() {
+        // Повтор альбома: с последнего трека — снова первый.
+        let mut queue = queue_of(2);
+        queue.set_repeat(RepeatMode::All);
+        assert_eq!(queue.advance(), Some("/music/1.mp3".to_string()));
+        assert_eq!(queue.advance_repeating(), Some("/music/0.mp3".to_string()));
+    }
+
+    #[test]
+    fn without_repeat_the_queue_ends() {
+        // Без повтора после последнего трека переходить некуда: следующий
+        // альбом решает приложение.
+        let mut queue = queue_of(2);
+        queue.advance();
+        assert_eq!(queue.advance_repeating(), None);
+    }
+
+    #[test]
+    fn repeat_album_is_named_by_what_it_repeats() {
+        // Подпись режима говорит, что именно повторяется (владелец: «он
+        // должен повторять альбом, но по названию это не понятно»).
+        assert_eq!(RepeatMode::All.label(), "повтор альбома");
+        assert_eq!(RepeatMode::One.label(), "повтор одного трека");
     }
 
     #[test]
