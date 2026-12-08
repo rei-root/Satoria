@@ -268,6 +268,11 @@ pub fn text_on(accent: Color32) -> Color32 {
 /// Отбор: цвет с наибольшим весом (насыщенность × яркость) в доминирующей
 /// цветовой группе. Затем насыщенность поднимается до заметного уровня,
 /// а контраст к фону доводится до 3.0 — иначе акцент потеряется на фоне.
+///
+/// Контраст доводится ПОСЛЕДНИМ: смешение с насыщенным цветом отменяло его,
+/// и на серой обложке акцент выходил с контрастом 1,69 — почти невидимый
+/// (владелец: «Просто делать так, что бы было все еще читаемо, даже если
+/// обложка серая»).
 pub fn accent_from_pixels(pixels: &[(u8, u8, u8)], background: Color32) -> Color32 {
     if pixels.is_empty() {
         return NEON_PINK;
@@ -323,8 +328,59 @@ pub fn accent_from_pixels(pixels: &[(u8, u8, u8)], background: Color32) -> Color
         (acc.2 / weight_sum).round() as u8,
     );
     let saturated = saturate(rgb, 0.55);
-    ensure_contrast(Color32::from_rgb(rgb.0, rgb.1, rgb.2), background, MIN_GRAPHIC_CONTRAST)
-        .lerp_to_gamma(saturated, 0.65)
+    let mixed = Color32::from_rgb(rgb.0, rgb.1, rgb.2).lerp_to_gamma(saturated, 0.65);
+    ensure_contrast(mixed, background, MIN_GRAPHIC_CONTRAST)
+}
+
+/// Пара акцентов по обложке: основной и сопутствующий.
+///
+/// Сопутствующий цвет нужен градиентам — фоновым пятнам, кольцу вокруг
+/// обложки, градиенту спектра. Если он остаётся от темы, подстройка под
+/// обложку почти не видна: интерфейс выглядит прежним (владелец: «Так же
+/// интерфейс не подстраивает акцентный цвет под обложку автоматически»).
+pub fn accent_pair_from_pixels(pixels: &[(u8, u8, u8)], background: Color32) -> (Color32, Color32) {
+    let accent = accent_from_pixels(pixels, background);
+    let secondary = accent_secondary_from(accent);
+    (accent, secondary)
+}
+
+/// Сопутствующий акцентный цвет: тот же оттенок, сдвинутый по кругу.
+///
+/// Сдвиг на 40 градусов даёт соседний цвет в той же гамме — градиент
+/// остаётся цельным, но второй цвет уже не оттенок темы.
+pub fn accent_secondary_from(accent: Color32) -> Color32 {
+    rotate_hue(accent, 40.0)
+}
+
+/// Повернуть оттенок цвета на заданное число градусов.
+fn rotate_hue(color: Color32, degrees: f32) -> Color32 {
+    let (r, g, b) = (color.r() as f32, color.g() as f32, color.b() as f32);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0 / 255.0;
+    let delta = (max - min) / 255.0;
+    if delta <= f32::EPSILON {
+        return color;
+    }
+    let denominator = (1.0 - (2.0 * lightness - 1.0).abs()).max(0.01);
+    let saturation = (delta / denominator).min(1.0);
+    let hue = (hue_of(r as u8, g as u8, b as u8) + degrees).rem_euclid(360.0);
+    let c = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let x = c * (1.0 - (((hue / 60.0) % 2.0) - 1.0).abs());
+    let m = lightness - c / 2.0;
+    let (r1, g1, b1) = match (hue / 60.0) as u32 % 6 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Color32::from_rgb(
+        ((r1 + m) * 255.0).round() as u8,
+        ((g1 + m) * 255.0).round() as u8,
+        ((b1 + m) * 255.0).round() as u8,
+    )
 }
 
 /// Оттенок в градусах (0..360).
@@ -504,6 +560,50 @@ mod tests {
             contrast_ratio(accent, palette.background) >= MIN_GRAPHIC_CONTRAST,
             "акцент на фоне: {}",
             contrast_ratio(accent, palette.background)
+        );
+    }
+
+    #[test]
+    fn the_accent_pair_follows_the_cover() {
+        // Пара акцентов по обложке: оба цвета — от обложки, оба читаемы
+        // (владелец: «интерфейс не подстраивает акцентный цвет под обложку
+        // автоматически» и «что бы было все еще читаемо, даже если обложка
+        // серая»).
+        let pink: Vec<(u8, u8, u8)> = (0..500)
+            .map(|index| {
+                if index % 10 == 0 {
+                    (0x22, 0xC0, 0x33)
+                } else {
+                    (0xFF, 0x40, 0xC0)
+                }
+            })
+            .collect();
+        let (accent, secondary) = accent_pair_from_pixels(&pink, VOID_BLACK);
+        assert_ne!(accent, secondary, "цвета пары должны различаться");
+        assert!(
+            contrast_ratio(accent, VOID_BLACK) >= MIN_GRAPHIC_CONTRAST,
+            "акцент на фоне: {}",
+            contrast_ratio(accent, VOID_BLACK)
+        );
+        assert!(
+            contrast_ratio(secondary, VOID_BLACK) >= MIN_GRAPHIC_CONTRAST,
+            "сопутствующий цвет на фоне: {}",
+            contrast_ratio(secondary, VOID_BLACK)
+        );
+
+        // Серая обложка: акцент остаётся заметным, а не вырождается в
+        // почти невидимый серый.
+        let grey: Vec<(u8, u8, u8)> = (0..500).map(|_| (0x35, 0x37, 0x3E)).collect();
+        let (grey_accent, grey_secondary) = accent_pair_from_pixels(&grey, VOID_BLACK);
+        assert!(
+            contrast_ratio(grey_accent, VOID_BLACK) >= MIN_GRAPHIC_CONTRAST,
+            "акцент по серой обложке почти не виден: {}",
+            contrast_ratio(grey_accent, VOID_BLACK)
+        );
+        assert!(
+            contrast_ratio(grey_secondary, VOID_BLACK) >= MIN_GRAPHIC_CONTRAST,
+            "сопутствующий цвет по серой обложке почти не виден: {}",
+            contrast_ratio(grey_secondary, VOID_BLACK)
         );
     }
 }

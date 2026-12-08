@@ -155,13 +155,15 @@ fn palette(path: &Path) -> ExitCode {
         .map(|chunk| (chunk[0], chunk[1], chunk[2]))
         .collect();
     let background = theme::VOID_BLACK;
-    let accent = theme::accent_from_pixels(&pixels, background);
+    let (accent, secondary) = theme::accent_pair_from_pixels(&pixels, background);
     let text = theme::SOFT_WHITE;
     let value = json!({
         "path": path.to_string_lossy(),
         "size": [width, height],
         "accent": [accent.r(), accent.g(), accent.b()],
+        "accent_secondary": [secondary.r(), secondary.g(), secondary.b()],
         "accent_contrast_with_background": theme::contrast_ratio(accent, background),
+        "accent_secondary_contrast_with_background": theme::contrast_ratio(secondary, background),
         "text_contrast_with_background": theme::contrast_ratio(text, background),
         "text_on_accent": theme::text_on(accent) == egui::Color32::WHITE,
     });
