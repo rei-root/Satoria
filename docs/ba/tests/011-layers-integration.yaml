@@ -1,0 +1,36 @@
+# Слой integration задачи 011-satoria-polish-5.
+- id: T011_int_viz_rule
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_visualizer_rule_is_in_the_source
+- id: T011_int_panel_header
+  layer: integration
+  covers: [R2, AC2, AC3]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_panel_hides_search_and_icons
+- id: T011_int_speed_close
+  layer: integration
+  covers: [R3, AC4]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_speed_menu_closes_smoothly
+- id: T011_int_floor_line
+  layer: integration
+  covers: [R4, AC5]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_floor_has_no_amplitude_line
+- id: T011_int_accent_pair
+  layer: integration
+  covers: [R5, AC6]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_accent_pair_follows_the_cover
+- id: T011_int_cover_whole
+  layer: integration
+  covers: [R6, AC7]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_cover_is_shown_whole_inside_the_disc
+- id: T011_int_player_answers
+  layer: integration
+  covers: [R7, AC8]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_player_still_answers

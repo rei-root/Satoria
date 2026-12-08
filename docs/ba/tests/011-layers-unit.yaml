@@ -1,0 +1,41 @@
+# Слой unit задачи 011-satoria-polish-5.
+- id: T011_unit_viz_fade
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish5.py
+  fn: test_the_visualizer_fades_to_zero
+- id: T011_unit_panel_move
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish5.py
+  fn: test_the_library_panel_moves_smoothly
+- id: T011_unit_panel_header
+  layer: unit
+  covers: [R2, AC3]
+  file: tests/unit/test_polish5.py
+  fn: test_the_library_header_hides_at_once
+- id: T011_unit_speed_close
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish5.py
+  fn: test_the_speed_menu_closes_smoothly
+- id: T011_unit_speed_items
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish5.py
+  fn: test_the_speed_menu_items_stay_inside_the_panel
+- id: T011_unit_floor_line
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish5.py
+  fn: test_the_floor_has_no_amplitude_line
+- id: T011_unit_accent_pair
+  layer: unit
+  covers: [R5, AC6]
+  file: tests/unit/test_polish5.py
+  fn: test_the_accent_pair_follows_the_cover
+- id: T011_unit_cover_whole
+  layer: unit
+  covers: [R6, AC7]
+  file: tests/unit/test_polish5.py
+  fn: test_the_cover_is_shown_whole_inside_the_disc

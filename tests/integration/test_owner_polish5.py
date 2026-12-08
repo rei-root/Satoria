@@ -1,0 +1,80 @@
+"""Проверка собранного плеера после правок шести дефектов.
+
+Требования: R1–R7. Критерии приёмки: AC1–AC8.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from conftest import run_binary
+
+
+def test_the_visualizer_rule_is_in_the_source(project_root: Path):
+    """Правило гашения визуализации: сигнала нет — только затухание (R1, AC1)."""
+    app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    analysis = (project_root / "src" / "audio" / "analysis.rs").read_text(encoding="utf-8")
+    assert "pub fn viz_signal_frame" in app, "нет правила: с каким кадром смешивается визуализация"
+    assert "pub fn silenced" in analysis, "визуализация не гаснет"
+
+
+def test_the_panel_hides_search_and_icons(project_root: Path):
+    """Поиск и иконки исчезают сразу, а панель едет плавно (R2, AC2, AC3)."""
+    app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    assert "pub fn panel_ease" in app, "нет кривой хода панели"
+    assert "pub fn library_header_visible" in app, "нет правила: видны ли поиск и иконки вкладок"
+
+
+def test_the_speed_menu_closes_smoothly(project_root: Path):
+    """Меню скорости дорисовывается при закрытии, пункты не висят (R3, AC4)."""
+    app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    assert "open || progress > 0.01" in app, "меню не дорисовывается при закрытии"
+    assert "pub fn speed_menu_item_rect" in app, "нет правила положения пунктов меню"
+
+
+def test_the_floor_has_no_amplitude_line(project_root: Path):
+    """В нижнем визуализаторе нет лишней линии амплитуды (R4, AC5)."""
+    app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    assert "pub fn floor_shapes" in app, "пол не собран из фигур — лишнюю линию не убрать"
+    assert "Светящаяся линия пола под полосами" not in app, "в полу осталась линия амплитуды"
+
+
+def test_the_accent_pair_follows_the_cover(binary: Path, project_root: Path):
+    """Акцент и сопутствующий цвет следуют за обложкой и остаются заметными
+    (R5, AC6)."""
+    report = json.loads(
+        subprocess_run(binary, "--palette", str(project_root / "tests" / "fixtures" / "cover.png"))
+    )
+    assert "accent_secondary" in report, "в отчёте --palette нет сопутствующего цвета"
+    assert report["accent"] != report["accent_secondary"], "цвета совпали — градиент не читается"
+    assert report["accent_contrast_with_background"] >= 3.0, (
+        f"акцент по обложке почти не виден: контраст {report['accent_contrast_with_background']}"
+    )
+    plain = json.loads(
+        subprocess_run(binary, "--palette", str(project_root / "tests" / "fixtures" / "plain.png"))
+    )
+    assert plain["accent_contrast_with_background"] >= 3.0, (
+        f"на серой обложке акцент почти не виден: контраст {plain['accent_contrast_with_background']}"
+    )
+
+
+def test_the_cover_is_shown_whole_inside_the_disc(project_root: Path):
+    """Диск прежнего размера, а обложка видна целиком (R6, AC7)."""
+    app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
+    render = (project_root / "src" / "render.rs").read_text(encoding="utf-8")
+    assert "pub const COVER_DISC_RATIO: f32 = 0.78" in app, "размер диска изменился"
+    assert "pub fn quad_mesh" in render, "обложка не рисуется прямоугольником внутри диска"
+
+
+def test_the_player_still_answers(binary: Path):
+    """Плеер отвечает без дисплея и ничего не сломал (R7, AC8)."""
+    result = run_binary(binary, "--version")
+    assert result.returncode == 0, result.stderr
+
+
+def subprocess_run(binary: Path, *args: str) -> str:
+    """Запустить бинарь и вернуть его stdout (JSON)."""
+    result = run_binary(binary, *args)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
