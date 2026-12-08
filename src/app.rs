@@ -99,6 +99,14 @@ pub const LIBRARY_WIDTH_TAU: f32 = 0.35;
 /// Ширина панели, с которой появляется шапка (поиск и иконки вкладок), px.
 pub const LIBRARY_HEADER_MIN_WIDTH: f32 = 120.0;
 
+/// За какое время альбомы сменяются треками и обратно, с.
+///
+/// Ход идёт по кривой сглаженного шага: список не прыгает, а уезжает
+/// (владелец: «при нажатии на альбом в левой панели он резко переходит к
+/// трекам в этом альбоме, а должен плавно, например задвигать их справа на
+/// лево, при выходе обратно к альбомам анимация обратная»).
+pub const ALBUM_SLIDE_DURATION: f32 = 0.28;
+
 /// За какое время открывается меню скорости, с.
 pub const SPEED_MENU_TAU: f32 = 0.07;
 
@@ -120,12 +128,11 @@ pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 /// Шаг полосы спектра под плеером, px.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
-/// Во сколько раз размах полосы сигнала больше половины высоты пола.
+/// Во сколько раз акцентная волна выше своей кривой.
 ///
-/// Размах отсчитывается от лучшего места окна, поэтому множитель задаёт
-/// лишь высоту самой волны: 1,0 — это половина пола, и акцентная волна за
-/// ней остаётся видна.
-pub const FLOOR_WAVE_SCALE: f32 = 1.0;
+/// Её кривая сглажена широко, поэтому вершины ниже: множитель поднимает
+/// акцентную волну над белой, и обе читаются рядом — как в референсе.
+pub const FLOOR_WAVE_SCALE: f32 = 1.35;
 
 /// Прямоугольник кнопки сворачивания: в промежутке между панелью и колонкой.
 ///
@@ -155,7 +162,7 @@ pub const RING_SPIN: f32 = 0.25;
 ///
 /// Кольцо рисуется по краю кадра, поэтому диск занимает меньше: между ними
 /// остаётся просвет.
-pub const COVER_DISC_RATIO: f32 = 0.78;
+pub const COVER_DISC_RATIO: f32 = 0.9;
 
 /// Радиус дырки в центре диска относительно его радиуса.
 pub const COVER_HOLE_RATIO: f32 = 0.10;
@@ -433,75 +440,111 @@ pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {    if points.len() < 3 {
 
 /// Фигуры пола под плеером: две волны, друг за другом.
 ///
-/// Сзади — акцентная волна: заливка под сглаженной кривой спектра. Спереди —
-/// белая: заливка под размахом сглаженной полосы сигнала. Обе сплошные и со
-/// свечением (владелец: «Нижний аудиовизуализатор должен быть как 2 волны,
-/// друг за другом… та что спереди ярко белого цвета со свечением, а та что
-/// сзади уже берет акцентный цвет и так же добавляется свечение. При этом
-/// она должна быть сплошной»).
+/// Сзади — акцентная волна: заливка под кривой спектра, сглаженной узко.
+/// Спереди — белая: та же кривая, сглаженная широко, — округлый холм. Обе
+/// сплошные и с мягким свечением (владелец: «Нижний аудиовизуализатор должен
+/// быть как 2 волны, друг за другом… та что спереди ярко белого цвета со
+/// свечением, а та что сзади уже берет акцентный цвет и так же добавляется
+/// свечение. При этом она должна быть сплошной» и «это должны быть именно
+/// "волны", мягкие и сплошные заполенные цветом… сопоставимы с референсом из
+/// видео»).
 pub fn floor_shapes(
     spectrum: &[f32],
-    waveform: &[(f32, f32)],
     rect: Rect,
     palette: &Palette,
     glow: f32,
 ) -> Vec<egui::Shape> {
     let mut shapes = Vec::new();
-    if rect.height() <= 1.0 {
+    if rect.height() <= 1.0 || spectrum.is_empty() {
         return shapes;
     }
     let baseline = rect.max.y;
 
-    // Акцентная волна сзади: кривая спектра, сглаженная по верхам полос.
-    if !spectrum.is_empty() {
-        let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
-        let step = rect.width() / count as f32;
-        let mut tops: Vec<Pos2> = Vec::with_capacity(count);
-        for index in 0..count {
-            // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
-            // этого волна была бы еле видна.
-            let value = spectrum_value(spectrum, index, count).clamp(0.02, 1.0).powf(0.7);
-            let height = (rect.height() * value).max(1.0);
-            let x = rect.left() + step * index as f32 + step * 0.5;
-            tops.push(Pos2::new(x, baseline - height));
-        }
-        let mut points = smooth_tops(&tops);
-        if points.len() >= 2 {
-            points.push(Pos2::new(rect.right(), baseline));
-            points.push(Pos2::new(rect.left(), baseline));
-            let accent = palette.accent;
-            shapes.push(glow_shape(
-                points.clone(),
-                9.0,
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (glow * 45.0) as u8),
-            ));
-            shapes.push(fill_shape(
-                points,
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (glow * 185.0) as u8),
-            ));
-        }
+    // Кривая спектра: вершины столбиков, из них строятся обе волны.
+    let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
+    let step = rect.width() / count as f32;
+    let mut tops: Vec<Pos2> = Vec::with_capacity(count);
+    for index in 0..count {
+        // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
+        // этого волна была бы еле видна.
+        let value = spectrum_value(spectrum, index, count).clamp(0.02, 1.0).powf(0.7);
+        let height = (rect.height() * value).max(1.0);
+        let x = rect.left() + step * index as f32 + step * 0.5;
+        tops.push(Pos2::new(x, baseline - height));
     }
 
-    // Белая волна спереди: размах сглаженной полосы сигнала.
-    if !waveform.is_empty() {
-        let center = rect.center().y;
-        let half = rect.height() * 0.5;
-        let mut points = viz::wave_ribbon(waveform, rect, center, half, baseline, FLOOR_WAVE_SCALE);
-        if points.len() >= 2 {
-            points.push(Pos2::new(rect.right(), baseline));
-            points.push(Pos2::new(rect.left(), baseline));
-            shapes.push(glow_shape(
-                points.clone(),
-                7.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 42.0) as u8),
-            ));
-            shapes.push(fill_shape(
-                points,
-                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 225.0) as u8),
-            ));
-        }
-    }
+    // Акцентная волна сзади: кривая, сглаженная широко, — пологий холм.
+    let accent_curve = viz::wave_ribbon(&tops, viz::WAVE_SMOOTHING);
+    add_wave(
+        &mut shapes,
+        &accent_curve,
+        rect,
+        baseline,
+        palette.accent,
+        FLOOR_WAVE_SCALE,
+        glow,
+        200.0,
+        10.0,
+    );
+    // Белая волна спереди: та же кривая, сглаженная узко, — её холм виден
+    // поверх акцентного.
+    let white_curve = smooth_tops(&tops);
+    add_wave(
+        &mut shapes,
+        &white_curve,
+        rect,
+        baseline,
+        Color32::WHITE,
+        1.0,
+        glow,
+        235.0,
+        8.0,
+    );
     shapes
+}
+
+/// Добавить волну: сплошная заливка с мягким свечением.
+///
+/// Контур замыкается по нижней кромке, поэтому волна идёт от основания
+/// вверх, а края у неё мягкие — широкое бледное свечение под заливкой.
+#[allow(clippy::too_many_arguments)]
+fn add_wave(
+    shapes: &mut Vec<egui::Shape>,
+    curve: &[Pos2],
+    rect: Rect,
+    baseline: f32,
+    color: Color32,
+    scale: f32,
+    glow: f32,
+    alpha: f32,
+    glow_width: f32,
+) {
+    if curve.len() < 2 {
+        return;
+    }
+    let mut points: Vec<Pos2> = Vec::with_capacity(curve.len() + 2);
+    for point in curve {
+        let height = (baseline - point.y) * scale;
+        points.push(Pos2::new(point.x, baseline - height));
+    }
+    points.push(Pos2::new(rect.right(), baseline));
+    points.push(Pos2::new(rect.left(), baseline));
+    let (r, g, b) = (color.r(), color.g(), color.b());
+    // Мягкий край: два слоя свечения, широкой и поуже.
+    shapes.push(glow_shape(
+        points.clone(),
+        glow_width,
+        Color32::from_rgba_unmultiplied(r, g, b, (glow * 38.0) as u8),
+    ));
+    shapes.push(glow_shape(
+        points.clone(),
+        glow_width * 0.45,
+        Color32::from_rgba_unmultiplied(r, g, b, (glow * 70.0) as u8),
+    ));
+    shapes.push(fill_shape(
+        points,
+        Color32::from_rgba_unmultiplied(r, g, b, (glow * alpha) as u8),
+    ));
 }
 
 /// Заливная фигура по контуру.
@@ -577,6 +620,47 @@ pub fn viz_signal_frame(state: PlayerState, current: &AnalysisFrame) -> Analysis
 /// Закрытое и доигранное меню не показывается вовсе.
 pub fn speed_menu_visible(open: bool, progress: f32) -> bool {
     open || progress > 0.01
+}
+
+/// Ход меню скорости: доля открытости за `elapsed` секунд от начала хода.
+///
+/// Кривая с быстрым началом: меню появляется сразу, а не через мгновение
+/// после нажатия (владелец: «При разворачивании списка со скоростью 2.00x
+/// Появляется с задержкой, а должен плавно»).
+pub fn speed_menu_ease(elapsed: f32, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        return 1.0;
+    }
+    let progress = (elapsed / duration).clamp(0.0, 1.0);
+    1.0 - (1.0 - progress).powi(3)
+}
+
+/// Акцент для текущего трека по выбранному источнику.
+///
+/// Правило одно: на каждом треке акцент считается заново. С обложки — если
+/// обложка распозналась; обложки нет — из темы, а не прежний акцент (владелец:
+/// «на каждом треке если переключать их вручную, должен сам менять его»).
+pub fn accent_for_source(
+    source: AccentSource,
+    cover: Option<Color32>,
+    theme_accent: Color32,
+    preset: Color32,
+    manual: Color32,
+) -> Color32 {
+    match source {
+        AccentSource::Cover => cover.unwrap_or(theme_accent),
+        AccentSource::Theme => theme_accent,
+        AccentSource::Preset => preset,
+        AccentSource::Manual => manual,
+    }
+}
+
+/// Сдвиг списка панели при ходе: альбомы уезжают влево, треки выезжают вправо.
+///
+/// Возвращает сдвиг альбомов (со знаком минус) и сдвиг треков.
+pub fn album_slide_offsets(progress: f32, width: f32) -> (f32, f32) {
+    let progress = progress.clamp(0.0, 1.0);
+    (-width * progress, width * (1.0 - progress))
 }
 
 /// Прямоугольник пункта меню скорости, если он помещается в подложку.
@@ -668,7 +752,8 @@ impl LibraryView {
 pub struct SatoriaApp {
     palette: Palette,
     theme: ThemeKind,
-    theme_from_cover: bool,
+    /// Откуда берётся акцент: с обложки, из темы, готовый цвет или свой.
+    accent_from: AccentSource,
     viz_mode: VizMode,
     particles: Particles,
     engine: AudioEngine,
@@ -713,6 +798,11 @@ pub struct SatoriaApp {
     speed_menu_open: bool,
     /// Насколько открыто меню скорости: 0 — закрыто, 1 — открыто.
     speed_menu_progress: f32,
+    /// Сколько секунд прошло с начала хода меню скорости.
+    speed_menu_elapsed: f32,
+    /// Было ли меню скорости открыто в прошлом кадре: смена состояния
+    /// начинает ход заново.
+    speed_menu_was_open: bool,
     /// Альбомы после текущего: по порядку панели.
     ///
     /// Когда треки альбома кончились, воспроизведение продолжается следующим
@@ -728,6 +818,14 @@ pub struct SatoriaApp {
     search: String,
     /// Развёрнутый альбом.
     expanded_album: Option<String>,
+    /// Ход списка панели: 0 — видны альбомы, 1 — треки развёрнутого альбома.
+    album_slide: f32,
+    /// Откуда пошёл ход списка.
+    album_slide_from: f32,
+    /// Куда идёт ход списка.
+    album_slide_to: f32,
+    /// Сколько секунд прошло с начала хода списка.
+    album_slide_elapsed: f32,
     /// Контекст egui: нужен для загрузки текстур из фоновых действий.
     ctx: egui::Context,
     /// Набор иконок интерфейса.
@@ -765,14 +863,13 @@ impl SatoriaApp {
         let viz_mode = VizMode::from_name(&settings.viz_mode).unwrap_or(VizMode::Waveform);
         let reduce_motion = settings.reduce_motion || motion::system_reduce_motion();
         // Акцент по умолчанию берётся с обложки трека; в настройках можно
-        // вернуть фиксированную тему.
-        let theme_from_cover = AccentSource::from_name(&settings.accent_source)
-            .unwrap_or(AccentSource::Cover)
-            == AccentSource::Cover;
+        // вернуть фиксированную тему, готовый цвет или свой.
+        let accent_from =
+            AccentSource::from_name(&settings.accent_source).unwrap_or(AccentSource::Cover);
         Self {
             palette: Palette::for_theme(theme),
             theme,
-            theme_from_cover,
+            accent_from,
             viz_mode,
             particles: Particles::new(0x5A70_1234),
             engine: AudioEngine::new(),
@@ -813,11 +910,17 @@ impl SatoriaApp {
             library_elapsed: LIBRARY_WIDTH_TAU,
             speed_menu_open: false,
             speed_menu_progress: 0.0,
+            speed_menu_elapsed: 0.0,
+            speed_menu_was_open: false,
             album_chain: Vec::new(),
             album_chain_back: Vec::new(),
             end_handled: false,
             search: String::new(),
             expanded_album: None,
+            album_slide: 0.0,
+            album_slide_from: 0.0,
+            album_slide_to: 0.0,
+            album_slide_elapsed: ALBUM_SLIDE_DURATION,
             ctx: cc.egui_ctx.clone(),
             icons: IconSet::load(&cc.egui_ctx),
             cover_cache: std::collections::HashMap::new(),
@@ -882,9 +985,57 @@ impl SatoriaApp {
                 self.cover_pixels = Some(rgba);
             }
         }
-        if self.theme_from_cover {
-            self.apply_cover_accent();
+        // Акцент пересчитывается на каждый трек: по выбранному источнику и по
+        // обложке этого трека.
+        self.refresh_accent();
+    }
+
+    /// Пересчитать акцент под текущий трек.
+    ///
+    /// Правило одно: акцент считается на каждый трек заново. С обложки — если
+    /// обложка есть; из темы, из готового цвета или из выбранного вручную — по
+    /// выбранному источнику. Обложки нет — цвет темы, а не прежний акцент
+    /// (владелец: «на каждом треке если переключать их вручную, должен сам
+    /// менять его»).
+    fn refresh_accent(&mut self) {
+        let theme_accent = Palette::for_theme(self.theme).accent;
+        let preset = theme::PRESET_ACCENTS[self.settings.accent_preset % theme::PRESET_ACCENTS.len()];
+        let [r, g, b] = self.settings.accent_color;
+        let manual = Color32::from_rgb(r, g, b);
+        let accent = accent_for_source(
+            self.accent_source(),
+            self.cover_accent(),
+            theme_accent,
+            preset,
+            manual,
+        );
+        self.set_palette_accent(accent);
+    }
+
+    /// Акцент по обложке текущего трека; без обложки — ничего.
+    fn cover_accent(&self) -> Option<Color32> {
+        let pixels = self.cover_pixels.as_ref()?;
+        if pixels.is_empty() {
+            return None;
         }
+        let samples: Vec<(u8, u8, u8)> = pixels
+            .chunks_exact(4)
+            .step_by(37)
+            .map(|chunk| (chunk[0], chunk[1], chunk[2]))
+            .collect();
+        let (accent, _) = theme::accent_pair_from_pixels(&samples, self.palette.background);
+        Some(accent)
+    }
+
+    /// Положить акцентный цвет в палитру: основной и сопутствующий.
+    fn set_palette_accent(&mut self, color: Color32) {
+        let surface = self.palette.surface_on_background();
+        self.palette.accent = theme::ensure_contrast(color, surface, theme::MIN_TEXT_CONTRAST);
+        self.palette.accent_secondary = theme::ensure_contrast(
+            theme::accent_secondary_from(color),
+            surface,
+            theme::MIN_TEXT_CONTRAST,
+        );
     }
 
     /// Пересчитать акцент темы по обложке.
@@ -892,47 +1043,21 @@ impl SatoriaApp {
     /// Акцент проверяется на контраст: как цвет графики — не ниже 3.0 к
     /// фону, как цвет текста на панели — не ниже 4.5.
     fn apply_cover_accent(&mut self) {
-        let Some(pixels) = &self.cover_pixels else {
-            return;
-        };
-        if pixels.is_empty() {
-            return;
+        if let Some(accent) = self.cover_accent() {
+            self.set_palette_accent(accent);
         }
-        let samples: Vec<(u8, u8, u8)> = pixels
-            .chunks_exact(4)
-            .step_by(37)
-            .map(|chunk| (chunk[0], chunk[1], chunk[2]))
-            .collect();
-        let (accent, secondary) = theme::accent_pair_from_pixels(&samples, self.palette.background);
-        let surface = self.palette.surface_on_background();
-        self.palette.accent =
-            theme::ensure_contrast(accent, surface, theme::MIN_TEXT_CONTRAST);
-        // Сопутствующий цвет — тоже от обложки: градиенты фона, кольцо вокруг
-        // обложки и спектр подстраиваются вместе с основным акцентом, а не
-        // остаются в цвете темы (владелец: «интерфейс не подстраивает
-        // акцентный цвет под обложку автоматически»).
-        self.palette.accent_secondary =
-            theme::ensure_contrast(secondary, surface, theme::MIN_TEXT_CONTRAST);
     }
 
-    /// Источник акцента: с обложки или из фиксированной темы.
+    /// Источник акцента: с обложки, из темы, готовый цвет или свой.
     fn accent_source(&self) -> AccentSource {
-        if self.theme_from_cover {
-            AccentSource::Cover
-        } else {
-            AccentSource::Theme
-        }
+        self.accent_from
     }
 
     /// Переключить источник акцента.
     fn set_accent_source(&mut self, source: AccentSource) {
-        self.theme_from_cover = source == AccentSource::Cover;
+        self.accent_from = source;
         self.settings.accent_source = source.name().to_string();
-        if self.theme_from_cover {
-            self.apply_cover_accent();
-        } else {
-            self.palette = Palette::for_theme(self.theme);
-        }
+        self.refresh_accent();
         self.settings_dirty = true;
     }
 
@@ -1287,7 +1412,7 @@ impl SatoriaApp {
             content_top = tabs_rect.max.y + 6.0;
         }
 
-        // Список.
+        // Список: альбомы уезжают влево, треки выезжают справа.
         let list_rect = Rect::from_min_size(
             Pos2::new(inner.left(), content_top),
             Vec2::new(inner.width(), (inner.bottom() - content_top).max(40.0)),
@@ -1297,14 +1422,60 @@ impl SatoriaApp {
                 .max_rect(list_rect)
                 .layout(Layout::top_down(Align::Min)),
         );
-        egui::ScrollArea::vertical()
-            .id_salt("library-scroll")
-            .auto_shrink([false, false])
-            .show(&mut column, |ui| match self.library_view {
-                LibraryView::Albums => self.draw_albums(ui),
-                LibraryView::Playlists => self.draw_playlists(ui),
-                LibraryView::Queue => self.draw_queue(ui),
-            });
+        match self.library_view {
+            LibraryView::Albums => {
+                let progress = self.album_slide.clamp(0.0, 1.0);
+                let width = list_rect.width();
+                // Альбомы: уезжают влево и гаснут.
+                let albums_rect = Rect::from_min_size(
+                    list_rect.min - Vec2::new(width * progress, 0.0),
+                    list_rect.size(),
+                );
+                self.palette = palette.faded(opacity * (1.0 - progress));
+                {
+                    let mut albums_ui = column.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(albums_rect)
+                            .layout(Layout::top_down(Align::Min)),
+                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt("library-albums")
+                        .auto_shrink([false, false])
+                        .show(&mut albums_ui, |ui| self.draw_album_list(ui));
+                }
+                // Треки развёрнутого альбома: выезжают справа и проявляются.
+                if let Some(name) = self.expanded_album.clone() {
+                    let tracks_rect = Rect::from_min_size(
+                        list_rect.min + Vec2::new(width * (1.0 - progress), 0.0),
+                        list_rect.size(),
+                    );
+                    self.palette = palette.faded(opacity * progress);
+                    {
+                        let mut tracks_ui = column.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(tracks_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+                        egui::ScrollArea::vertical()
+                            .id_salt("library-tracks")
+                            .auto_shrink([false, false])
+                            .show(&mut tracks_ui, |ui| self.draw_album_tracks(ui, &name));
+                    }
+                }
+            }
+            LibraryView::Playlists => {
+                egui::ScrollArea::vertical()
+                    .id_salt("library-playlists")
+                    .auto_shrink([false, false])
+                    .show(&mut column, |ui| self.draw_playlists(ui));
+            }
+            LibraryView::Queue => {
+                egui::ScrollArea::vertical()
+                    .id_salt("library-queue")
+                    .auto_shrink([false, false])
+                    .show(&mut column, |ui| self.draw_queue(ui));
+            }
+        }
         // Палитра возвращается: остальной интерфейс не гаснет вместе с
         // панелью.
         self.palette = palette;
@@ -1333,11 +1504,8 @@ impl SatoriaApp {
     ///
     /// Раскрытый альбом заменяет список альбомов: панель показывает треки
     /// именно этого альбома, по номеру трека.
-    fn draw_albums(&mut self, ui: &mut Ui) {
-        if let Some(name) = self.expanded_album.clone() {
-            self.draw_album_tracks(ui, &name);
-            return;
-        }
+    /// Список альбомов панели.
+    fn draw_album_list(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let albums: Vec<(String, String, usize)> = self
             .visible_album_names()
@@ -2073,8 +2241,7 @@ impl SatoriaApp {
         let palette = self.palette;
         let painter = ui.painter();
         let spectrum = &self.viz_frame.spectrum;
-        let waveform = &self.viz_frame.waveform;
-        if (spectrum.is_empty() && waveform.is_empty()) || rect.height() <= 1.0 {
+        if spectrum.is_empty() || rect.height() <= 1.0 {
             return;
         }
         let energy = self.viz_frame.energy.clamp(0.0, 1.0);
@@ -2082,7 +2249,7 @@ impl SatoriaApp {
         // Свечение пола: энергия музыки и пульс доли.
         let glow = 0.55 + energy.sqrt() * 0.5 + pulse * 0.35;
         let clipped = painter.with_clip_rect(rect);
-        for shape in floor_shapes(spectrum, waveform, rect, &palette, glow) {
+        for shape in floor_shapes(spectrum, rect, &palette, glow) {
             clipped.add(shape);
         }
     }
@@ -2593,12 +2760,17 @@ impl SatoriaApp {
                 // подложку, не рисуется вовсе.
                 let progress = self.speed_menu_progress;
                 if speed_menu_visible(self.speed_menu_open, progress) {
-                    egui::Popup::from_response(&response)
-                        .open(true)
-                        .align(egui::RectAlign::TOP_START)
-                        .gap(4.0)
-                        .frame(egui::Frame::NONE)
-                        .show(|menu| {
+                    // Своё окно вместо egui::Popup: у popup есть собственная
+                    // задержка появления (всплывающая анимация), а меню
+                    // должно открываться сразу (владелец: «При разворачивании
+                    // списка со скоростью 2.00x Появляется с задержкой, а
+                    // должен плавно»).
+                    let menu_response = egui::Area::new(ui.scope_id().with("speed-menu"))
+                        .order(egui::Order::Middle)
+                        .anchor(egui::Align2::LEFT_TOP, Vec2::ZERO)
+                        .fixed_pos(speed_rect.left_bottom() + Vec2::new(0.0, 4.0))
+                        .fade_in(false)
+                        .show(ui.ctx(), |menu| {
                             let rows = SPEED_OPTIONS.len() as f32;
                             let height = rows * SPEED_MENU_ROW * progress;
                             let rect = Rect::from_min_size(
@@ -2666,6 +2838,16 @@ impl SatoriaApp {
                                 }
                             }
                         });
+                    // Меню закрывается нажатием мимо него — у своего окна
+                    // такого поведения нет, поэтому оно здесь.
+                    if ui.input(|input| input.pointer.any_pressed()) {
+                        let pointer = ui.input(|input| input.pointer.hover_pos()).unwrap_or(Pos2::ZERO);
+                        if !menu_response.response.rect.contains(pointer)
+                            && !speed_rect.contains(pointer)
+                        {
+                            self.speed_menu_open = false;
+                        }
+                    }
                 }
             }
             if changed {
@@ -2675,55 +2857,101 @@ impl SatoriaApp {
         }
 
         // Третий ряд: режим визуализации и тема.
+        //
+        // Переключатель визуализации: название крупным и ярким шрифтом,
+        // иконка в центре между названием и описанием, описание мелким и
+        // тусклым (владелец: «с выбором аудивизуализатора рядом с обложкой
+        // трека с более подробным описанием что это за визуализатор…»).
         let mode_row = Rect::from_min_size(
             Pos2::new(rect.left(), rect.top() + row_height + 30.0),
-            Vec2::new(rect.width(), 28.0),
+            Vec2::new(rect.width(), 96.0),
         );
         let mode_size = 26.0;
-        let mode_gap = 8.0;
         let modes = [
             (Icon::VizWave, VizMode::Waveform),
             (Icon::VizSpectrum, VizMode::Spectrum),
             (Icon::VizPulse, VizMode::Pulse),
         ];
-        let total = modes.len() as f32 * mode_size + (modes.len() as f32 - 1.0) * mode_gap + 34.0;
+        let column_width = 132.0;
+        let total = modes.len() as f32 * column_width;
         let mut x = mode_row.center().x - total * 0.5;
         for (index, (icon, mode)) in modes.into_iter().enumerate() {
-            let target = Rect::from_min_size(Pos2::new(x, mode_row.min.y), Vec2::splat(mode_size));
-            if icon_at(
-                ui,
-                &self.icons,
-                target,
+            let column = Rect::from_min_size(
+                Pos2::new(x, mode_row.min.y),
+                Vec2::new(column_width, mode_row.height()),
+            );
+            let selected = self.viz_mode == mode;
+            let title_color = if selected {
+                palette.accent
+            } else {
+                palette.text
+            };
+            // Название — крупным и ярким шрифтом.
+            let title_rect = Rect::from_min_size(
+                Pos2::new(column.min.x, column.min.y),
+                Vec2::new(column.width(), 18.0),
+            );
+            ui.painter().text(
+                title_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                mode.title(),
+                FontId::proportional(14.0),
+                title_color,
+            );
+            // Иконка — в центре, между названием и описанием.
+            let icon_rect = Rect::from_min_size(
+                Pos2::new(column.min.x, column.min.y + 22.0),
+                Vec2::new(column.width(), mode_size),
+            );
+            let icon_response = ui.interact(
+                icon_rect,
                 ui.scope_id().with(format!("viz-mode-{index}")),
-                icon,
+                Sense::click(),
+            );
+            self.icons.draw(
+                ui.painter(),
+                icon_rect.center(),
                 mode_size,
-                &palette,
-                self.viz_mode == mode,
-            )
-            .clicked()
-            {
+                icon,
+                if selected {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                },
+            );
+            if icon_response.clicked() {
                 self.viz_mode = mode;
             }
-            x += mode_size + mode_gap;
+            // Описание — мелким и тусклым шрифтом.
+            let description_rect = Rect::from_min_size(
+                Pos2::new(column.min.x, column.min.y + 54.0),
+                Vec2::new(column.width(), 16.0),
+            );
+            ui.painter().text(
+                description_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                mode.description(),
+                FontId::proportional(11.0),
+                palette.text_muted,
+            );
+            x += column_width;
         }
         if icon_at(
             ui,
             &self.icons,
-            Rect::from_min_size(Pos2::new(x + 8.0, mode_row.min.y), Vec2::splat(mode_size)),
+            Rect::from_min_size(
+                Pos2::new(x + 8.0, mode_row.min.y + 22.0),
+                Vec2::splat(mode_size),
+            ),
             ui.scope_id().with("theme"),
             Icon::Theme,
             mode_size,
             &palette,
-            self.theme_from_cover,
+            self.show_settings,
         )
         .clicked()
         {
-            let source = if self.theme_from_cover {
-                AccentSource::Theme
-            } else {
-                AccentSource::Cover
-            };
-            self.set_accent_source(source);
+            self.show_settings = !self.show_settings;
         }
     }
 
@@ -2869,57 +3097,113 @@ impl SatoriaApp {
 
         // Устройство вывода в футер не выводится: зона статуса исчезла, а её
         // место отдано полю ввода пути.
-        if self.show_settings {
-            self.draw_settings(ui);
-        }
     }
 
     /// Панель настроек: тема, анимация, качество.
-    fn draw_settings(&mut self, ui: &mut Ui) {
+    /// Окно настроек поверх всего интерфейса.
+    ///
+    /// Плавающее окно: настройки лежат поверх всего, а не занимают место в
+    /// интерфейсе (владелец: «сделай его всплывающим окошком поверх всего»).
+    /// Здесь же — источник акцента: с обложки, готовые цвета и ручной выбор
+    /// (владелец: «перенеси туда пункт с авто-выбором акцентного цвета с
+    /// обложки, с готовыми акцентными цветами, с ручной настройкой цвета»).
+    fn draw_settings(&mut self, ctx: &egui::Context) {
         let palette = self.palette;
-        let mut frame = egui::Frame::popup(ui.style());
-        frame.fill = palette.surface_alt;
-        frame.stroke = egui::Stroke::new(1.0, palette.border);
-        frame.show(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Настройки")
-                    .font(FontId::proportional(16.0))
-                    .family(FontFamily::Monospace)
-                    .color(palette.text),
-            );
-            ui.horizontal(|ui| {
-                ui.label("Тема");
-                for kind in ThemeKind::ALL {
-                    let selected = !self.theme_from_cover && self.theme == kind;
-                    if ui.selectable_label(selected, kind.label()).clicked() {
-                        self.theme = kind;
-                        self.set_accent_source(AccentSource::Theme);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Акцент");
-                for source in AccentSource::ALL {
-                    let selected = self.accent_source() == source;
-                    if ui.selectable_label(selected, source.label()).clicked() {
-                        self.set_accent_source(source);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
-                ui.checkbox(
-                    &mut self.settings.tempo_reactive,
-                    "Зависимость визуала от темпа",
-                );
+        egui::Window::new("Настройки")
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -72.0))
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new(format!("качество: {:?}", self.quality))
-                        .font(FontId::proportional(11.0))
+                    egui::RichText::new("Настройки")
+                        .font(FontId::proportional(16.0))
                         .family(FontFamily::Monospace)
-                        .color(palette.text_muted),
+                        .color(palette.text),
                 );
+                ui.horizontal(|ui| {
+                    ui.label("Тема");
+                    for kind in ThemeKind::ALL {
+                        let selected = self.accent_source() == AccentSource::Theme && self.theme == kind;
+                        if ui.selectable_label(selected, kind.label()).clicked() {
+                            self.theme = kind;
+                            self.set_accent_source(AccentSource::Theme);
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Акцент");
+                    for source in AccentSource::ALL {
+                        let selected = self.accent_source() == source;
+                        if ui.selectable_label(selected, source.label()).clicked() {
+                            self.set_accent_source(source);
+                        }
+                    }
+                });
+                // Готовые акцентные цвета — образцами.
+                ui.horizontal(|ui| {
+                    ui.label("Цвета");
+                    for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
+                        let selected = self.accent_source() == AccentSource::Preset
+                            && self.settings.accent_preset == index;
+                        let rect = Rect::from_min_size(ui.min_rect().min, Vec2::splat(18.0));
+                        let response =
+                            ui.interact(rect, ui.scope_id().with(("preset", index)), Sense::click());
+                        ui.painter().rect_filled(rect, render::corner(4.0), *color);
+                        if selected {
+                            ui.painter().rect_stroke(
+                                rect,
+                                render::corner(4.0),
+                                Stroke::new(2.0, palette.text),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if response.clicked() {
+                            self.settings.accent_preset = index;
+                            self.set_accent_source(AccentSource::Preset);
+                        }
+                        ui.allocate_space(Vec2::new(22.0, 18.0));
+                    }
+                });
+                // Ручной выбор цвета: оттенок и светлота.
+                ui.horizontal(|ui| {
+                    ui.label("Свой");
+                    let mut hue = self.settings.accent_hue;
+                    let mut light = self.settings.accent_light;
+                    let mut changed = false;
+                    if ui
+                        .add(egui::Slider::new(&mut hue, 0.0..=360.0).text("оттенок"))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .add(egui::Slider::new(&mut light, 0.15..=0.85).text("светлота"))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if changed {
+                        self.settings.accent_hue = hue;
+                        self.settings.accent_light = light;
+                        let color = theme::hsl_color(hue, 0.8, light);
+                        self.settings.accent_color = [color.r(), color.g(), color.b()];
+                        self.set_accent_source(AccentSource::Manual);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
+                    ui.checkbox(
+                        &mut self.settings.tempo_reactive,
+                        "Зависимость визуала от темпа",
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("качество: {:?}", self.quality))
+                            .font(FontId::proportional(11.0))
+                            .family(FontFamily::Monospace)
+                            .color(palette.text_muted),
+                    );
+                });
             });
-        });
     }
 
     /// Диалог выбора файла.
@@ -3120,8 +3404,29 @@ impl eframe::App for SatoriaApp {
         let library_progress = panel_ease(self.library_elapsed, LIBRARY_WIDTH_TAU);
         self.library_width =
             self.library_from + (self.library_to - self.library_from) * library_progress;
-        let menu_target = if self.speed_menu_open { 1.0 } else { 0.0 };
-        self.speed_menu_progress = approach(self.speed_menu_progress, menu_target, dt, SPEED_MENU_TAU);
+        // Ход списка панели: альбомы ↔ треки развёрнутого альбома.
+        let slide_target = if self.expanded_album.is_some() { 1.0 } else { 0.0 };
+        if (self.album_slide_to - slide_target).abs() > f32::EPSILON {
+            self.album_slide_from = self.album_slide;
+            self.album_slide_to = slide_target;
+            self.album_slide_elapsed = 0.0;
+        }
+        self.album_slide_elapsed += dt;
+        self.album_slide = self.album_slide_from
+            + (self.album_slide_to - self.album_slide_from)
+                * panel_ease(self.album_slide_elapsed, ALBUM_SLIDE_DURATION);
+        // Ход меню скорости: по времени, с быстрым началом. Смена состояния
+        // начинает ход заново.
+        if self.speed_menu_open != self.speed_menu_was_open {
+            self.speed_menu_elapsed = 0.0;
+            self.speed_menu_was_open = self.speed_menu_open;
+        }
+        self.speed_menu_elapsed += dt;
+        self.speed_menu_progress = if self.speed_menu_open {
+            speed_menu_ease(self.speed_menu_elapsed, SPEED_MENU_TAU)
+        } else {
+            1.0 - speed_menu_ease(self.speed_menu_elapsed, SPEED_MENU_TAU)
+        };
         // Темп меняет только скорость анимации, и меняется плавно: иначе
         // смена оценки темпа дёргала бы картинку. При уменьшенной анимации
         // часы стоят: картинка замирает целиком.
@@ -3184,6 +3489,12 @@ impl eframe::App for SatoriaApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.draw_main(ui));
+
+        // Настройки — плавающее окно поверх всего интерфейса.
+        if self.show_settings {
+            let ctx = ui.ctx().clone();
+            self.draw_settings(&ctx);
+        }
 
         // Стоимость кадра меряется после отрисовки: это время, которое кадр
         // занял на самом деле, а не интервал между кадрами (интервал задаёт
@@ -3840,10 +4151,131 @@ mod tests {
         // Диск прежнего размера, а картинка обложки — круг с меньшим срезом:
         // видна большая часть обложки (владелец: «Картинка в нутри должна
         // быть кругом, просто с меньшим срезом»).
-        assert_eq!(COVER_DISC_RATIO, 0.78, "размер диска прежний");
+        assert_eq!(COVER_DISC_RATIO, 0.9, "размер диска");
         assert!(COVER_ART_RATIO < 1.0, "картинка меньше диска");
         let visible = render::visible_fraction_in_disc(Vec2::new(400.0, 400.0));
         assert!(visible >= 0.7, "видно слишком мало обложки: {visible}");
+    }
+
+    #[test]
+    fn the_disc_is_bigger() {
+        // Диск увеличен (владелец: «Диск все еще маленький, увеличь его
+        // диаметр просто»).
+        assert!(
+            COVER_DISC_RATIO >= 0.9,
+            "диск должен быть больше прежнего: {COVER_DISC_RATIO}"
+        );
+    }
+
+    #[test]
+    fn the_waves_are_two_solid_humps() {
+        // Внизу две сплошные волны — белая спереди и акцентная сзади, обе
+        // округлые холмы от нижней кромки (владелец: «это должны быть именно
+        // "волны", мягкие и сплошные заполенные цветом… сопоставимы с
+        // референсом из видео»).
+        let spectrum: Vec<f32> = (0..64)
+            .map(|index| 0.2 + 0.8 * ((index as f32) * 0.19).sin().abs())
+            .collect();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
+        let waves: Vec<&egui::epaint::PathShape> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waves.len(), 2, "внизу должны быть две волны");
+        // Обе — заливные холмы: высоты больше четверти пола.
+        for wave in &waves {
+            let top = wave.points.iter().fold(f32::INFINITY, |acc, p| acc.min(p.y));
+            let bottom = wave.points.iter().fold(f32::NEG_INFINITY, |acc, p| acc.max(p.y));
+            let height = bottom - top;
+            assert!(
+                height >= rect.height() * 0.25,
+                "волна должна быть холмом, а не полоской: {height}"
+            );
+        }
+        // Спереди — белая: последняя фигура в порядке рисования.
+        let front = waves[1].fill;
+        assert!(
+            front.r() > 200 && front.g() > 200 && front.b() > 200,
+            "спереди должна быть белая волна: {front:?}"
+        );
+        // Сзади — акцентная.
+        let back = waves[0].fill;
+        let accent = palette.accent;
+        assert!(
+            (back.r() as f32 / accent.r().max(1) as f32
+                - back.g() as f32 / accent.g().max(1) as f32)
+                .abs()
+                < 0.05,
+            "сзади должна быть акцентная волна: {back:?}"
+        );
+    }
+
+    #[test]
+    fn the_speed_menu_opens_without_delay() {
+        // Меню скоростей открывается сразу: уже в первый кадр после нажатия
+        // оно наполовину открыто (владелец: «При разворачивании списка со
+        // скоростью 2.00x Появляется с задержкой, а должен плавно»).
+        let first_frame = speed_menu_ease(1.0 / 30.0, SPEED_MENU_TAU);
+        assert!(
+            first_frame >= 0.5,
+            "меню должно открываться сразу: {first_frame}"
+        );
+        assert_eq!(speed_menu_ease(SPEED_MENU_TAU, SPEED_MENU_TAU), 1.0);
+    }
+
+    #[test]
+    fn the_accent_follows_every_track() {
+        // Акцент считается на каждый трек заново: с обложки, из темы, из
+        // готового цвета или выбранного вручную; обложки нет — цвет темы, а не
+        // прежний акцент (владелец: «на каждом треке если переключать их
+        // вручную, должен сам менять его»).
+        let theme_accent = Color32::from_rgb(0xF0, 0x4B, 0xD8);
+        let cover = Color32::from_rgb(0x47, 0x85, 0xA6);
+        let preset = Color32::from_rgb(0x2E, 0xE6, 0xD6);
+        let manual = Color32::from_rgb(0xFF, 0x5A, 0x5F);
+        assert_eq!(
+            accent_for_source(AccentSource::Cover, Some(cover), theme_accent, preset, manual),
+            cover
+        );
+        // Без обложки — цвет темы, а не прежний акцент.
+        assert_eq!(
+            accent_for_source(AccentSource::Cover, None, theme_accent, preset, manual),
+            theme_accent
+        );
+        assert_eq!(
+            accent_for_source(AccentSource::Theme, Some(cover), theme_accent, preset, manual),
+            theme_accent
+        );
+        assert_eq!(
+            accent_for_source(AccentSource::Preset, Some(cover), theme_accent, preset, manual),
+            preset
+        );
+        assert_eq!(
+            accent_for_source(AccentSource::Manual, Some(cover), theme_accent, preset, manual),
+            manual
+        );
+    }
+
+    #[test]
+    fn the_album_list_slides() {
+        // Ход списка: альбомы уезжают влево, треки выезжают справа (владелец:
+        // «при нажатии на альбом … он резко переходит к трекам в этом альбоме, а
+        // должен плавно, например задвигать их справа на лево, при выходе
+        // обратно к альбомам анимация обратная»).
+        let width = 280.0;
+        let (albums, tracks) = album_slide_offsets(0.0, width);
+        assert_eq!(albums, 0.0, "альбомы на месте");
+        assert_eq!(tracks, width, "треки за экраном");
+        let (albums, tracks) = album_slide_offsets(1.0, width);
+        assert_eq!(albums, -width, "альбомы уехали влево");
+        assert_eq!(tracks, 0.0, "треки на месте");
+        let (albums, tracks) = album_slide_offsets(0.5, width);
+        assert!(albums < 0.0 && tracks > 0.0, "в промежуточном кадре видны обе половины");
     }
 
     #[test]
@@ -3915,10 +4347,9 @@ mod tests {
         // (владелец: «Нижний аудиовизуализатор должен быть как 2 волны, друг
         // за другом… При этом она должна быть сплошной»).
         let spectrum = vec![0.2, 0.8, 0.4, 0.9];
-        let waveform = vec![(-0.2, 0.8), (-0.4, 0.6), (-0.6, 0.4), (-0.3, 0.7)];
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
-        let shapes = floor_shapes(&spectrum, &waveform, rect, &palette, 1.0);
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
         assert!(!shapes.is_empty(), "пол должен рисовать волны");
         let fills: Vec<Color32> = shapes
             .iter()
