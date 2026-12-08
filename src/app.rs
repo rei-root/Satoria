@@ -423,6 +423,24 @@ pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {
     result
 }
 
+/// Насколько открыта панель библиотеки: 0 — свернута, 1 — развёрнута.
+///
+/// По ширине панели: пока она едет к своей ширине, содержимое гаснет вместе
+/// с ней (владелец: «при скрывании на небольшое время остается видно обложки
+/// и названия треков и альбомов»).
+pub fn library_opacity(width: f32) -> f32 {
+    ((width - LIBRARY_TOGGLE_WIDTH) / (LIBRARY_WIDTH - LIBRARY_TOGGLE_WIDTH)).clamp(0.0, 1.0)
+}
+
+/// Показывать ли меню скорости.
+///
+/// Закрытое меню не показывается вовсе: закрывающееся окно оставляет после
+/// себя висящие «скоростя» (владелец: «при скрытии остаются ненадолго
+/// "скоростя", потом исчезают, хотя должны скрываться сразу»).
+pub fn speed_menu_visible(open: bool, progress: f32) -> bool {
+    open && progress > 0.01
+}
+
 /// Значение спектра для полосы под плеером.
 ///
 /// Полос под полосами спектра больше, чем самих полос спектра, поэтому
@@ -1115,8 +1133,7 @@ impl SatoriaApp {
         if self.library.is_empty() {
             return 0.0;
         }
-        ((self.library_width - LIBRARY_TOGGLE_WIDTH) / (LIBRARY_WIDTH - LIBRARY_TOGGLE_WIDTH))
-            .clamp(0.0, 1.0)
+        library_opacity(self.library_width)
     }
 
     /// Список альбомов с треками.
@@ -2448,7 +2465,7 @@ impl SatoriaApp {
                 // ненадолго "скоростя", потом исчезают, хотя должны скрываться
                 // сразу»).
                 let progress = self.speed_menu_progress;
-                if self.speed_menu_open && progress > 0.01 {
+                if speed_menu_visible(self.speed_menu_open, progress) {
                     egui::Popup::from_response(&response)
                         .open(true)
                         .align(egui::RectAlign::TOP_START)
@@ -3598,6 +3615,44 @@ mod tests {
         // Перед самым исчезновением прозрачность почти нулевая.
         let end = alpha(NOTIFICATION_TTL - Duration::from_millis(40));
         assert!(end < 0.15, "уведомление должно погаснуть: {end}");
+    }
+
+    #[test]
+    fn the_panel_content_fades_out_with_it() {
+        // Пока панель сворачивается, её содержимое гаснет: обложки и названия
+        // не должны оставаться в узкой полосе (владелец: «при скрывании на
+        // небольшое время остается видно обложки и названия треков и
+        // альбомов»).
+        assert_eq!(library_opacity(LIBRARY_WIDTH), 1.0);
+        assert_eq!(library_opacity(LIBRARY_TOGGLE_WIDTH), 0.0);
+        let half = library_opacity((LIBRARY_WIDTH + LIBRARY_TOGGLE_WIDTH) * 0.5);
+        assert!(half > 0.0 && half < 1.0, "на половине панель полупрозрачна: {half}");
+        // Чем уже панель, тем прозрачнее содержимое.
+        let wide = library_opacity(LIBRARY_WIDTH * 0.7);
+        let narrow = library_opacity(LIBRARY_WIDTH * 0.4);
+        assert!(narrow < wide, "чем уже панель, тем прозрачнее содержимое");
+    }
+
+    #[test]
+    fn the_speed_menu_hides_at_once() {
+        // Меню скорости скрывается сразу: закрывающееся окно не должно
+        // оставлять висящие «скоростя» (владелец: «при скрытии остаются
+        // ненадолго "скоростя", потом исчезают, хотя должны скрываться сразу»).
+        assert!(speed_menu_visible(true, 1.0));
+        assert!(speed_menu_visible(true, 0.5));
+        assert!(!speed_menu_visible(false, 1.0), "закрытое меню не показывается");
+        assert!(!speed_menu_visible(true, 0.0));
+    }
+
+    #[test]
+    fn the_cover_fits_inside_the_disc() {
+        // Картинка обложки меньше диска: виден винил, а обложка не обрезается
+        // по углам (владелец: «обложка слишком большая в диске»).
+        assert!(
+            COVER_ART_RATIO < 1.0,
+            "картинка должна быть меньше диска: {COVER_ART_RATIO}"
+        );
+        assert!(COVER_ART_RATIO >= 0.5, "и не слишком мелкая: {COVER_ART_RATIO}");
     }
 
     #[test]
