@@ -14,11 +14,11 @@ use crate::particles::{reflect, Rng};
 use crate::theme::Palette;
 
 /// Сколько геометрических символов на фоне.
-pub const SYMBOL_COUNT: usize = 18;
+pub const SYMBOL_COUNT: usize = 20;
 /// Сколько световых штрихов одновременно.
-pub const STREAK_COUNT: usize = 8;
+pub const STREAK_COUNT: usize = 10;
 /// Сколько размытых пятен.
-pub const BLOB_COUNT: usize = 4;
+pub const BLOB_COUNT: usize = 5;
 /// Диапазон скорости символов, px/s.
 pub const SYMBOL_SPEED: (f32, f32) = (2.0, 7.0);
 /// Диапазон скорости световых штрихов, px/s.
@@ -305,10 +305,25 @@ impl Backdrop {
     ///
     /// `energy` — энергия музыки 0..1: ею поднимается яркость слоёв, чтобы
     /// фон дышал вместе со звуком, но оставался вполсилы.
-    pub fn draw(&self, painter: &Painter, rect: Rect, palette: &Palette, playing: bool, energy: f32) {
+    ///
+    /// `pulse` — пульс доли 0..1: на каждой доле фон вспыхивает, и музыка
+    /// читается как ритм, а не только как скорость движения (владелец: «не
+    /// подстраивается под темп и ритм трека»).
+    pub fn draw(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        palette: &Palette,
+        playing: bool,
+        energy: f32,
+        pulse: f32,
+    ) {
         let quiet = if playing { 1.0 } else { 0.6 };
         // Энергия поднимает яркость слоёв: громкий трек — фон заметнее.
-        let gain = 0.7 + energy.clamp(0.0, 1.0) * 0.6;
+        // Энергия тихая (0,03…0,19), поэтому берётся корень — иначе разница
+        // между треками не видна вовсе.
+        let energy_gain = energy.clamp(0.0, 1.0).sqrt();
+        let gain = 0.55 + energy_gain * 0.55 + pulse.clamp(0.0, 1.0) * 0.3;
         // Пятна: слабый атмосферный слой под всем остальным.
         for blob in &self.blobs {
             let color = palette.accent_secondary.lerp_to_gamma(palette.accent, blob.accent_mix);
@@ -341,7 +356,7 @@ impl Backdrop {
                         color.r(),
                         color.g(),
                         color.b(),
-                        (alpha * 120.0) as u8,
+                        (alpha * 150.0) as u8,
                     ),
                 ),
             );
@@ -354,11 +369,12 @@ impl Backdrop {
             }
             let color = palette.accent_secondary.lerp_to_gamma(palette.accent, symbol.accent_mix);
             let center = symbol.position(self.time, rect);
-            let size = symbol.size * symbol.scale(self.time);
+            // На доле символ чуть больше: ритм виден даже по одним контурам.
+            let size = symbol.size * symbol.scale(self.time) * (1.0 + pulse.clamp(0.0, 1.0) * 0.08);
             let rotation = symbol.rotation(self.time);
             let stroke = Stroke::new(
                 1.2,
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 100.0) as u8),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 130.0) as u8),
             );
             match symbol.kind {
                 SymbolKind::Ring => {

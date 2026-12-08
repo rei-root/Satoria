@@ -541,6 +541,19 @@ impl SatoriaApp {
         self.started.elapsed().as_secs_f32()
     }
 
+    /// Темп трека для долей фона: 0, когда темп не определён.
+    ///
+    /// Без темпа долей нет: пульсировать в ритме, которого нет, незачем.
+    fn tempo_bpm(&self) -> f32 {
+        if !self.settings.tempo_reactive {
+            return 0.0;
+        }
+        if self.engine.state() != PlayerState::Playing {
+            return 0.0;
+        }
+        self.engine.analysis().tempo_bpm
+    }
+
     /// Фаза декоративной анимации.
     ///
     /// Это не «время × темп», а интеграл темпа по реальному времени: темп
@@ -589,9 +602,16 @@ impl SatoriaApp {
         render::hud_contours(painter, rect, &self.palette, self.phase());
         let playing = self.engine.state() == PlayerState::Playing;
         let energy = self.engine.analysis().energy;
-        self.backdrop.draw(painter, rect, &self.palette, playing, energy);
+        // Пульс доли: фон живёт в ритме трека, а не только меняет скорость.
+        let pulse = self.motion.pulse();
+        self.backdrop.draw(painter, rect, &self.palette, playing, energy, pulse);
         if !self.reduce_motion {
-            self.particles.draw(painter, self.palette.accent, self.palette.accent_secondary);
+            self.particles.draw(
+                painter,
+                self.palette.accent,
+                self.palette.accent_secondary,
+                pulse,
+            );
         }
 
         let breakpoint = layout::breakpoint(rect.width());
@@ -2404,7 +2424,7 @@ impl eframe::App for SatoriaApp {
         // смена оценки темпа дёргала бы картинку. При уменьшенной анимации
         // часы стоят: картинка замирает целиком.
         if !self.reduce_motion {
-            self.motion.advance(dt, self.tempo_factor());
+            self.motion.advance(dt, self.tempo_factor(), self.tempo_bpm());
         }
         self.handle_hotkeys(ui.ctx());
         // Кадры анализа приходят пачками: показываем их сглаженно, иначе
@@ -2420,7 +2440,7 @@ impl eframe::App for SatoriaApp {
             // Плотность частиц по спецификации: 40–80 на большом экране.
             let capacity = (area / crate::particles::AREA_PER_PARTICLE
                 * self.quality.particle_factor())
-                .clamp(12.0, 90.0) as usize;
+                .clamp(12.0, 80.0) as usize;
             self.particles.set_capacity(capacity);
             let energy = self.engine.analysis().energy;
             // Фаза анимации идёт в темпе трека: слои фона движутся в ритме

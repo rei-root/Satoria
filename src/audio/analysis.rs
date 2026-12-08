@@ -37,8 +37,19 @@ pub const TEMPO_FACTOR_GAMMA: f32 = 1.6;
 /// На сколько ударов в минуту темп меняется за один шаг оценки.
 ///
 /// Оценка темпа приходит пачками; без ограничения темп прыгал бы между
-/// значениями, а скорость анимации скакала вместе с ним.
-pub const MAX_BPM_STEP: f32 = 1.5;
+/// значениями, а скорость анимации скакала вместе с ним. Шаг намеренно
+/// мелкий: за секунду темп не может уехать больше чем на 12 BPM — иначе фон
+/// дышит вместо того, чтобы подстраиваться (владелец: «фон не подстраивается
+/// под темп»).
+pub const MAX_BPM_STEP: f32 = 0.4;
+
+/// Сколько шагов нужно, чтобы первая оценка темпа была надёжной.
+///
+/// Шаг сетки — 512 сэмплов, то есть 64 шага — это меньше секунды звука, и на
+/// такой короткой истории автокорреляция путает соседние периоды: оценка
+/// сразу появляется, но с ошибкой в десятки BPM. 96 шагов — это чуть больше
+/// секунды, и оценка сразу близка к настоящей.
+pub const TEMPO_MIN_STEPS: usize = 96;
 
 /// Кадр анализа: всё, что нужно нарисовать.
 #[derive(Clone, Debug, Default)]
@@ -176,7 +187,7 @@ impl TempoTracker {
     /// Оценка темпа по автокорреляции огибающей переходов.
     fn estimate(&self) -> Option<f32> {
         let onsets: Vec<f32> = self.onsets.iter().copied().collect();
-        if onsets.len() < 64 {
+        if onsets.len() < TEMPO_MIN_STEPS {
             return None;
         }
         let mean = onsets.iter().sum::<f32>() / onsets.len() as f32;
@@ -435,6 +446,53 @@ mod tests {
         }
         assert!(middle.waveform[0].1 > first.waveform[0].1);
         assert!(middle.waveform[0].1 < second.waveform[0].1);
+    }
+
+    #[test]
+    fn tempo_estimate_does_not_drift() {
+        // Темп не должен прыгать: за один кадр анализа оценка меняется не
+        // больше чем на MAX_BPM_STEP, иначе скорость фона дышит. И сама
+        // оценка не должна уплывать: на ровном ритме она держится темпа.
+        let rate = 44_100u32;
+        let mut samples = vec![0.0f32; rate as usize * 24];
+        for beat in 0..48usize {
+            let start = beat * rate as usize / 2;
+            for index in 0..2000 {
+                samples[start + index] = (index as f32 * 0.08).sin() * 0.9;
+            }
+        }
+        let mut analyzer = Analyzer::new(rate);
+        let mut previous = 0.0f32;
+        let mut first = 0.0f32;
+        for chunk in samples.chunks(4096) {
+            let frame = analyzer.analyze(chunk);
+            if frame.tempo_bpm <= 0.0 {
+                continue;
+            }
+            if first == 0.0 {
+                first = frame.tempo_bpm;
+            }
+            if previous > 0.0 {
+                let step = (frame.tempo_bpm - previous).abs();
+                assert!(
+                    step <= MAX_BPM_STEP + 1e-3,
+                    "темп прыгнул на {step} BPM за один кадр анализа"
+                );
+            }
+            assert!(
+                (frame.tempo_bpm - 120.0).abs() < 6.0,
+                "оценка темпа уплыла: {} BPM",
+                frame.tempo_bpm
+            );
+            previous = frame.tempo_bpm;
+        }
+        // Первая оценка появляется в первые секунды звука и сразу близка к
+        // настоящему темпу: ждать «раскачки» не надо.
+        assert!(first > 0.0, "оценка темпа должна появиться");
+        assert!(
+            (first - 120.0).abs() < 6.0,
+            "первая оценка слишком далека от темпа: {first} BPM"
+        );
     }
 
     #[test]

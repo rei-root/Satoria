@@ -15,7 +15,7 @@ pub const PARTICLE_SPEED: (f32, f32) = (4.0, 12.0);
 /// Число частиц на большом экране (спецификация: 40–80).
 pub const PARTICLE_COUNT: (usize, usize) = (40, 80);
 /// Площадь окна, приходящаяся на одну частицу.
-pub const AREA_PER_PARTICLE: f32 = 16_200.0;
+pub const AREA_PER_PARTICLE: f32 = 12_000.0;
 
 /// Время, за которым частица проявляется или гаснет, с.
 pub const PRESENCE_TAU: f32 = 0.35;
@@ -222,9 +222,13 @@ impl Particles {
     }
 
     /// Нарисовать частицы.
-    pub fn draw(&self, painter: &Painter, accent: Color32, secondary: Color32) {
+    ///
+    /// `pulse` — пульс доли 0..1: на каждой доле частицы вспыхивают, и ритм
+    /// трека виден не только по скорости движения.
+    pub fn draw(&self, painter: &Painter, accent: Color32, secondary: Color32, pulse: f32) {
+        let beat = 1.0 + pulse.clamp(0.0, 1.0) * 0.5;
         for particle in &self.items {
-            let alpha = particle.alpha();
+            let alpha = particle.alpha() * beat;
             if alpha <= 0.01 {
                 continue;
             }
