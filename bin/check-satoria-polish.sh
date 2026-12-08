@@ -70,6 +70,10 @@ PY
 
 step "7/8 фон в простое не съедает ядро"
 # Замер в простое: без звука и без библиотеки — только декоративный слой.
+# Потолок нагрузки — 20 %: владелец 2026-12-08 (часть 4) разрешил поднять
+# прежние 2,5 % ради плавности и чёткости анимации. Запись решения —
+# docs/ba/interviews/008-satoria-polish-2-amendment.yaml, исследование
+# SRC-008-13 в tasks/008-satoria-polish-2/research.yaml.
 env -u WAYLAND_DISPLAY DISPLAY="${DISPLAY:-:1}" ./target/release/satoria \
     >/tmp/satoria-oracle.log 2>&1 &
 APP_PID=$!
@@ -90,7 +94,7 @@ import sys
 start, end = float(sys.argv[1]), float(sys.argv[2])
 ticks = os.sysconf("SC_CLK_TCK")
 used = (end - start) / ticks / 10.0 * 100.0
-assert used < 2.5, f"фон в простое съел {used:.1f}% ядра"
+assert used < 20.0, f"фон в простое съел {used:.1f}% ядра (потолок 20 %)"
 print(f"фон в простое: {used:.2f}% ядра")
 PY
 fi
