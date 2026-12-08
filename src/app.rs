@@ -106,6 +106,13 @@ pub const LIBRARY_HEADER_MIN_WIDTH: f32 = 120.0;
 /// дай ему больше пространства и разграничь визуально элементы»).
 pub const SETTINGS_WIDTH: f32 = 320.0;
 
+/// Длительность хода окна настроек, с.
+///
+/// Окно настроек появляется и исчезает плавно (владелец: «пункт настроек
+/// появляется плавно, но при его закрытии он резко пропадает, а должен плавно
+/// исчезать»).
+pub const SETTINGS_TAU: f32 = 0.18;
+
 /// За какое время альбомы сменяются треками и обратно, с.
 ///
 /// Ход идёт по кривой сглаженного шага: список не прыгает, а уезжает
@@ -713,6 +720,41 @@ pub fn speed_menu_visible(open: bool, progress: f32) -> bool {
     open || progress > 0.01
 }
 
+/// Показывать ли окно настроек.
+///
+/// Закрывающееся окно дорисовывается, пока идёт ход: исчезновение должно быть
+/// таким же плавным, как появление (владелец: «пункт настроек появляется
+/// плавно, но при его закрытии он резко пропадает, а должен плавно
+/// исчезать»). Закрытое и доигранное окно не показывается вовсе.
+pub fn settings_visible(open: bool, progress: f32) -> bool {
+    open || progress > 0.01
+}
+
+/// Ход окна настроек: доля открытости за `elapsed` секунд от начала хода.
+///
+/// Появление — с быстрым началом: окно открывается сразу, а не через
+/// мгновение после нажатия.
+pub fn settings_open_ease(elapsed: f32, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        return 1.0;
+    }
+    let progress = (elapsed / duration).clamp(0.0, 1.0);
+    1.0 - (1.0 - progress).powi(3)
+}
+
+/// Закрытие окна настроек: доля открытости, которая остаётся.
+///
+/// Кривая мягкая, со скоростью, нулевой на концах: окно гаснет, а не
+/// пропадает (владелец: «при его закрытии он резко пропадает, а должен
+/// плавно исчезать»).
+pub fn settings_close_ease(elapsed: f32, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        return 0.0;
+    }
+    let progress = (elapsed / duration).clamp(0.0, 1.0);
+    1.0 - progress * progress * (3.0 - 2.0 * progress)
+}
+
 /// Ход меню скорости: доля открытости за `elapsed` секунд от начала хода.
 ///
 /// Кривая с быстрым началом: меню появляется сразу, а не через мгновение
@@ -863,6 +905,13 @@ pub struct SatoriaApp {
     last_rect: Rect,
     reduce_motion: bool,
     show_settings: bool,
+    /// Насколько открыто окно настроек: 0 — закрыто, 1 — открыто.
+    settings_progress: f32,
+    /// Сколько секунд прошло с начала хода окна настроек.
+    settings_elapsed: f32,
+    /// Было ли окно настроек открыто в прошлом кадре: смена состояния
+    /// начинает ход заново.
+    settings_was_open: bool,
     pending_file: Option<PathBuf>,
     /// Путь, введённый вручную: запасной способ открыть файл,
     /// если системный диалог недоступен.
@@ -976,6 +1025,9 @@ impl SatoriaApp {
             last_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
             reduce_motion,
             show_settings: false,
+            settings_progress: 0.0,
+            settings_elapsed: 0.0,
+            settings_was_open: false,
             pending_file: None,
             manual_path: String::new(),
             library: Library::new(),
@@ -3216,112 +3268,131 @@ impl SatoriaApp {
     /// «Меню настроек слишком плотное, дай ему больше пространства и
     /// разграничь визуально элементы»).
     fn draw_settings(&mut self, ctx: &egui::Context) {
+        let progress = self.settings_progress;
+        if progress <= 0.01 {
+            return;
+        }
         let palette = self.palette;
-        egui::Window::new("Настройки")
+        // Своё окно вместо egui::Window: у окна egui анимации закрытия нет
+        // (она считается только когда окну передан `open`), поэтому окно
+        // исчезало мгновенно (владелец: «пункт настроек появляется плавно,
+        // но при его закрытии он резко пропадает, а должен плавно исчезать»).
+        egui::Area::new(egui::Id::new("satoria-settings"))
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -72.0))
-            .collapsible(false)
-            .resizable(false)
+            .fade_in(false)
             .show(ctx, |ui| {
-                ui.set_min_width(SETTINGS_WIDTH);
-                ui.label(
-                    egui::RichText::new("Настройки")
-                        .font(FontId::proportional(16.0))
-                        .family(FontFamily::Monospace)
-                        .color(palette.text),
-                );
-                ui.add_space(6.0);
-                // Тема.
-                settings_block(ui, &palette, "Тема", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for kind in ThemeKind::ALL {
-                            let selected =
-                                self.accent_source() == AccentSource::Theme && self.theme == kind;
-                            if ui.selectable_label(selected, kind.label()).clicked() {
-                                self.theme = kind;
-                                self.set_accent_source(AccentSource::Theme);
-                            }
-                        }
-                    });
-                });
-                // Откуда берётся акцент.
-                settings_block(ui, &palette, "Источник акцента", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for source in AccentSource::ALL {
-                            let selected = self.accent_source() == source;
-                            if ui.selectable_label(selected, source.label()).clicked() {
-                                self.set_accent_source(source);
-                            }
-                        }
-                    });
-                });
-                // Готовые акцентные цвета — образцами.
-                settings_block(ui, &palette, "Готовые цвета", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
-                            let selected = self.accent_source() == AccentSource::Preset
-                                && self.settings.accent_preset == index;
-                            let (rect, response) =
-                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-                            ui.painter().rect_filled(rect, render::corner(5.0), *color);
-                            if selected {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    render::corner(5.0),
-                                    Stroke::new(2.0, palette.text),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            if response.clicked() {
-                                self.settings.accent_preset = index;
-                                self.set_accent_source(AccentSource::Preset);
-                            }
-                            ui.add_space(6.0);
-                        }
-                    });
-                });
-                // Ручной выбор цвета: оттенок и светлота.
-                settings_block(ui, &palette, "Свой цвет", |ui| {
-                    let mut hue = self.settings.accent_hue;
-                    let mut light = self.settings.accent_light;
-                    let mut changed = false;
-                    if ui
-                        .add(egui::Slider::new(&mut hue, 0.0..=360.0).text("оттенок"))
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    if ui
-                        .add(egui::Slider::new(&mut light, 0.15..=0.85).text("светлота"))
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    if changed {
-                        self.settings.accent_hue = hue;
-                        self.settings.accent_light = light;
-                        let color = theme::hsl_color(hue, 0.8, light);
-                        self.settings.accent_color = [color.r(), color.g(), color.b()];
-                        self.set_accent_source(AccentSource::Manual);
-                    }
-                });
-                // Поведение интерфейса.
-                settings_block(ui, &palette, "Поведение", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(
-                            &mut self.settings.tempo_reactive,
-                            "Зависимость визуала от темпа",
+                // Прозрачность идёт по кривой хода: и появление, и закрытие
+                // плавные.
+                ui.multiply_opacity(progress);
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(render::corner(12.0))
+                    .inner_margin(egui::Margin::same(14))
+                    .outer_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(SETTINGS_WIDTH);
+                        ui.label(
+                            egui::RichText::new("Настройки")
+                                .font(FontId::proportional(16.0))
+                                .family(FontFamily::Monospace)
+                                .color(palette.text),
                         );
+                        ui.add_space(6.0);
+                        // Тема.
+                        settings_block(ui, &palette, "Тема", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for kind in ThemeKind::ALL {
+                                    let selected = self.accent_source() == AccentSource::Theme
+                                        && self.theme == kind;
+                                    if ui.selectable_label(selected, kind.label()).clicked() {
+                                        self.theme = kind;
+                                        self.set_accent_source(AccentSource::Theme);
+                                    }
+                                }
+                            });
+                        });
+                        // Откуда берётся акцент.
+                        settings_block(ui, &palette, "Источник акцента", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for source in AccentSource::ALL {
+                                    let selected = self.accent_source() == source;
+                                    if ui.selectable_label(selected, source.label()).clicked() {
+                                        self.set_accent_source(source);
+                                    }
+                                }
+                            });
+                        });
+                        // Готовые акцентные цвета — образцами.
+                        settings_block(ui, &palette, "Готовые цвета", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
+                                    let selected = self.accent_source() == AccentSource::Preset
+                                        && self.settings.accent_preset == index;
+                                    let (rect, response) =
+                                        ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                                    ui.painter().rect_filled(rect, render::corner(5.0), *color);
+                                    if selected {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            render::corner(5.0),
+                                            Stroke::new(2.0, palette.text),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    if response.clicked() {
+                                        self.settings.accent_preset = index;
+                                        self.set_accent_source(AccentSource::Preset);
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            });
+                        });
+                        // Ручной выбор цвета: оттенок и светлота.
+                        settings_block(ui, &palette, "Свой цвет", |ui| {
+                            let mut hue = self.settings.accent_hue;
+                            let mut light = self.settings.accent_light;
+                            let mut changed = false;
+                            if ui
+                                .add(egui::Slider::new(&mut hue, 0.0..=360.0).text("оттенок"))
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if ui
+                                .add(egui::Slider::new(&mut light, 0.15..=0.85).text("светлота"))
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if changed {
+                                self.settings.accent_hue = hue;
+                                self.settings.accent_light = light;
+                                let color = theme::hsl_color(hue, 0.8, light);
+                                self.settings.accent_color = [color.r(), color.g(), color.b()];
+                                self.set_accent_source(AccentSource::Manual);
+                            }
+                        });
+                        // Поведение интерфейса.
+                        settings_block(ui, &palette, "Поведение", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(
+                                    &mut self.settings.tempo_reactive,
+                                    "Зависимость визуала от темпа",
+                                );
+                            });
+                            ui.label(
+                                egui::RichText::new(format!("качество: {:?}", self.quality))
+                                    .font(FontId::proportional(11.0))
+                                    .family(FontFamily::Monospace)
+                                    .color(palette.text_muted),
+                            );
+                        });
                     });
-                    ui.label(
-                        egui::RichText::new(format!("качество: {:?}", self.quality))
-                            .font(FontId::proportional(11.0))
-                            .family(FontFamily::Monospace)
-                            .color(palette.text_muted),
-                    );
-                });
             });
     }
 
@@ -3546,6 +3617,18 @@ impl eframe::App for SatoriaApp {
         } else {
             1.0 - speed_menu_ease(self.speed_menu_elapsed, SPEED_MENU_TAU)
         };
+        // Ход окна настроек: появление и закрытие идут по времени. Смена
+        // состояния начинает ход заново.
+        if self.show_settings != self.settings_was_open {
+            self.settings_elapsed = 0.0;
+            self.settings_was_open = self.show_settings;
+        }
+        self.settings_elapsed += dt;
+        self.settings_progress = if self.show_settings {
+            settings_open_ease(self.settings_elapsed, SETTINGS_TAU)
+        } else {
+            settings_close_ease(self.settings_elapsed, SETTINGS_TAU)
+        };
         // Темп меняет только скорость анимации, и меняется плавно: иначе
         // смена оценки темпа дёргала бы картинку. При уменьшенной анимации
         // часы стоят: картинка замирает целиком.
@@ -3609,8 +3692,9 @@ impl eframe::App for SatoriaApp {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.draw_main(ui));
 
-        // Настройки — плавающее окно поверх всего интерфейса.
-        if self.show_settings {
+        // Настройки — плавающее окно поверх всего интерфейса. Закрывающееся
+        // окно дорисовывается, пока идёт ход: оно гаснет, а не пропадает.
+        if settings_visible(self.show_settings, self.settings_progress) {
             let ctx = ui.ctx().clone();
             self.draw_settings(&ctx);
         }
@@ -4480,6 +4564,32 @@ mod tests {
             "содержимое панели обрезано её прямоугольником"
         );
         assert_eq!(clips.1, panel, "уехавший список обрезан панелью");
+    }
+
+    #[test]
+    fn the_settings_close_is_animated() {
+        // Окно настроек появляется и исчезает плавно: при закрытии оно не
+        // пропадает мгновенно, а доигрывает закрытие по кривой от времени
+        // (владелец: «пункт настроек появляется плавно, но при его закрытии он
+        // резко пропадает, а должен плавно исчезать»).
+        let frame = 1.0 / 30.0;
+        // Появление — с быстрым началом: окно открывается сразу.
+        let first = settings_open_ease(frame, SETTINGS_TAU);
+        assert!(first > 0.2, "окно должно открываться сразу: {first}");
+        assert_eq!(settings_open_ease(SETTINGS_TAU, SETTINGS_TAU), 1.0);
+        // Закрытие — мягкая кривая: скорость на концах нулевая.
+        assert_eq!(settings_close_ease(0.0, SETTINGS_TAU), 1.0);
+        assert_eq!(settings_close_ease(SETTINGS_TAU, SETTINGS_TAU), 0.0);
+        let middle = settings_close_ease(SETTINGS_TAU * 0.5, SETTINGS_TAU);
+        assert!(
+            (middle - 0.5).abs() < 0.05,
+            "на середине хода окно ещё наполовину открыто: {middle}"
+        );
+        // Пока окно закрывается, оно видно: закрытое и доигранное — нет.
+        assert!(settings_visible(false, 0.5), "закрывающееся окно ещё видно");
+        assert!(settings_visible(false, 0.05), "окно доигрывает до конца");
+        assert!(!settings_visible(false, 0.0), "доигранное окно не показывается");
+        assert!(settings_visible(true, 1.0), "открытое окно видно");
     }
 
     #[test]
