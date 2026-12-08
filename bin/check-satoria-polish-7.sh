@@ -211,7 +211,7 @@ body = app.split("fn draw_settings")[1].split("\n    fn ")[0]
 assert "fn settings_block" in app, "в настройках нет блоков с заголовками"
 assert "SETTINGS_WIDTH" in app, "окно настроек не расширено"
 assert "settings_block" in body, "настройки не разбиты на блоки"
-assert "Separator" in body or "separator" in body, "между блоками нет разделителя"
+assert "ui.separator()" in app, "между блоками нет разделителя"
 print("настройки просторные и разграничены")
 PY
 

@@ -76,7 +76,7 @@ def test_the_settings_are_spaced_and_split(project_root: Path):
     assert "fn settings_block" in app, "в настройках нет блоков"
     assert "SETTINGS_WIDTH" in app, "окно настроек не расширено"
     assert "settings_block" in body, "настройки не разбиты на блоки"
-    assert "Separator" in body or "separator" in body, "нет разделителя между блоками"
+    assert "ui.separator()" in app, "нет разделителя между блоками"
 
 
 def test_the_library_toggle_is_quiet(project_root: Path):
