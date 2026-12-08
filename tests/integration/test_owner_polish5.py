@@ -40,10 +40,21 @@ def test_the_speed_menu_closes_smoothly(project_root: Path):
 
 
 def test_the_floor_has_no_amplitude_line(project_root: Path):
-    """В нижнем визуализаторе нет лишней линии амплитуды (R4, AC5)."""
+    """Внизу две сплошные волны, линии амплитуды нет (R4, AC5)."""
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
-    assert "pub fn floor_shapes" in app, "пол не собран из фигур — лишнюю линию не убрать"
+    viz = (project_root / "src" / "viz.rs").read_text(encoding="utf-8")
+    assert "pub fn floor_shapes" in app, "пол не собран из фигур — две волны не проверить"
+    assert "pub fn wave_ribbon" in viz, "нет белой волны — ленты сигнала"
     assert "Светящаяся линия пола под полосами" not in app, "в полу осталась линия амплитуды"
+
+
+def test_the_oscillogram_has_no_envelope(project_root: Path):
+    """Вверху осцилограмма: белые столбики без огибающей амплитуды (R4, AC5)."""
+    viz = (project_root / "src" / "viz.rs").read_text(encoding="utf-8")
+    assert "pub fn draw_waveform" in viz, "нет осцилограммы"
+    body = viz.split("pub fn draw_waveform")[1].split("\npub fn ")[0]
+    assert "lower_envelope" not in body, "в осцилограмме осталась огибающая амплитуды"
+    assert "palette.accent" not in body, "в осцилограмме осталась акцентная линия"
 
 
 def test_the_accent_pair_follows_the_cover(binary: Path, project_root: Path):

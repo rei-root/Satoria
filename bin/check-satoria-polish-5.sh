@@ -152,15 +152,22 @@ assert "pub fn speed_menu_item_rect" in app, "нет правила положе
 print("меню скорости закрывается плавно")
 PY
 
-step "9/14 в нижнем визуализаторе нет линии амплитуды"
+step "9/14 внизу две волны, вверху чистая осцилограмма"
 python3 - <<'PY'
 from pathlib import Path
 
+viz = Path("src/viz.rs").read_text(encoding="utf-8")
 app = Path("src/app.rs").read_text(encoding="utf-8")
-# Пол собран из фигур: лишней горизонтальной линии амплитуды в нём нет.
-assert "pub fn floor_shapes" in app, "пол не собран из фигур — лишнюю линию не убрать"
+# Нижний визуализатор — две сплошные волны: белая спереди, акцентная сзади.
+assert "pub fn floor_shapes" in app, "пол не собран из фигур — две волны не проверить"
+assert "pub fn wave_ribbon" in viz, "нет белой волны — ленты сигнала"
 assert "Светящаяся линия пола под полосами" not in app, "в полу осталась линия амплитуды"
-print("линии амплитуды в полу нет")
+# Верхний визуализатор — осцилограмма: белые столбики без огибающей амплитуды.
+assert "pub fn draw_waveform" in viz, "нет осцилограммы"
+body = viz.split("pub fn draw_waveform")[1].split("\npub fn ")[0]
+assert "lower_envelope" not in body, "в осцилограмме осталась огибающая амплитуды"
+assert "palette.accent" not in body, "в осцилограмме осталась акцентная линия"
+print("внизу две волны, вверху осцилограмма без огибающей")
 PY
 
 step "10/14 акцент интерфейса следует за обложкой"

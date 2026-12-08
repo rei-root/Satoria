@@ -1,0 +1,6 @@
+# Слой integration задачи 011-satoria-polish-5, добавка по уточнению владельца (Q2).
+- id: T011_int_oscillogram
+  layer: integration
+  covers: [R4, AC5]
+  file: tests/integration/test_owner_polish5.py
+  fn: test_the_oscillogram_has_no_envelope

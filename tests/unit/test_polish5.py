@@ -34,8 +34,13 @@ def test_the_speed_menu_items_stay_inside_the_panel(project_root):
 
 
 def test_the_floor_has_no_amplitude_line(project_root):
-    """В нижнем визуализаторе нет лишней линии амплитуды (R4, AC5)."""
+    """Внизу две сплошные волны, линии амплитуды нет (R4, AC5)."""
     cargo_test(project_root, "app::tests::the_floor_has_no_amplitude_line")
+
+
+def test_the_oscillogram_has_no_envelope(project_root):
+    """Вверху осцилограмма: белые столбики без огибающей амплитуды (R4, AC5)."""
+    cargo_test(project_root, "viz::tests::the_oscillogram_has_no_envelope")
 
 
 def test_the_accent_pair_follows_the_cover(project_root):

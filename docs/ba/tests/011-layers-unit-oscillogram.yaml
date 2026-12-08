@@ -1,0 +1,6 @@
+# Слой unit задачи 011-satoria-polish-5, добавка по уточнению владельца (Q2).
+- id: T011_unit_oscillogram
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish5.py
+  fn: test_the_oscillogram_has_no_envelope
