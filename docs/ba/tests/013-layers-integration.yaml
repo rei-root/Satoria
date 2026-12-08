@@ -1,0 +1,36 @@
+# Слой integration задачи 013-satoria-polish-7.
+- id: T013_int_panel_clip
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_panel_content_is_clipped
+- id: T013_int_waves
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_waves_follow_the_specification
+- id: T013_int_repeat_icons
+  layer: integration
+  covers: [R3, AC3]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_repeat_icons_are_one_color
+- id: T013_int_settings_spacing
+  layer: integration
+  covers: [R4, AC4]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_settings_are_spaced_and_split
+- id: T013_int_accent
+  layer: integration
+  covers: [R5, AC5]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_accent_is_not_lost_in_the_panel
+- id: T013_int_settings_window
+  layer: integration
+  covers: [R6, AC6]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_settings_window_is_its_own_area
+- id: T013_int_toggle
+  layer: integration
+  covers: [R7, AC7]
+  file: tests/integration/test_owner_polish7.py
+  fn: test_the_library_toggle_is_quiet

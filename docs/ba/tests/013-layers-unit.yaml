@@ -1,0 +1,36 @@
+# Слой unit задачи 013-satoria-polish-7.
+- id: T013_unit_panel_clip
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish7.py
+  fn: test_the_panel_clips_its_content
+- id: T013_unit_waves
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish7.py
+  fn: test_the_waves_are_thin_impulses
+- id: T013_unit_waves_zero
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish7.py
+  fn: test_the_waves_vanish_without_signal
+- id: T013_unit_repeat_icon
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_polish7.py
+  fn: test_the_repeat_icon_is_tinted
+- id: T013_unit_accent
+  layer: unit
+  covers: [R5, AC5]
+  file: tests/unit/test_polish7.py
+  fn: test_the_accent_survives_the_panel
+- id: T013_unit_settings_close
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_polish7.py
+  fn: test_the_settings_close_is_animated
+- id: T013_unit_toggle
+  layer: unit
+  covers: [R7, AC7]
+  file: tests/unit/test_polish7.py
+  fn: test_the_library_toggle_is_quiet
