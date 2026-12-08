@@ -1,0 +1,57 @@
+# Слой unit задачи 009-satoria-polish-3.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T009_unit_floor
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish3.py
+  fn: test_the_floor_takes_the_free_space
+- id: T009_unit_spectrum_curve
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish3.py
+  fn: test_spectrum_value_spreads_the_bass
+- id: T009_unit_panel_animation
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish3.py
+  fn: test_the_panel_folds_smoothly
+- id: T009_unit_menu_animation
+  layer: unit
+  covers: [R2, AC3]
+  file: tests/unit/test_polish3.py
+  fn: test_the_speed_menu_opens_smoothly
+- id: T009_unit_previous_album
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish3.py
+  fn: test_the_previous_button_crosses_to_the_previous_album
+- id: T009_unit_albums_before
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish3.py
+  fn: test_albums_before_are_nearest_first
+- id: T009_unit_repeat_one
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish3.py
+  fn: test_repeat_one_repeats_the_same_track
+- id: T009_unit_repeat_all
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish3.py
+  fn: test_repeat_all_starts_the_queue_over
+- id: T009_unit_no_repeat
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish3.py
+  fn: test_without_repeat_the_queue_ends
+- id: T009_unit_repeat_name
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_polish3.py
+  fn: test_repeat_album_is_named_by_what_it_repeats
+- id: T009_unit_notification
+  layer: unit
+  covers: [R5, AC6]
+  file: tests/unit/test_polish3.py
+  fn: test_the_notification_fades_in_and_out

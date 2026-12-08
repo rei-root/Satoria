@@ -1,0 +1,32 @@
+# Слой integration задачи 009-satoria-polish-3.
+# Проверки собранного плеера и исходников: что правки на месте и ничего не сломано.
+- id: T009_int_floor_band
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_floor_band_is_in_the_source
+- id: T009_int_animations
+  layer: integration
+  covers: [R2, AC2, AC3]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_panel_and_the_menu_are_animated
+- id: T009_int_previous_rule
+  layer: integration
+  covers: [R3, AC4]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_previous_album_rule_exists
+- id: T009_int_repeat
+  layer: integration
+  covers: [R4, AC5]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_repeat_is_named_and_used
+- id: T009_int_notification
+  layer: integration
+  covers: [R5, AC6]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_notification_is_soft
+- id: T009_int_alive
+  layer: integration
+  covers: [R6, AC7]
+  file: tests/integration/test_owner_polish3.py
+  fn: test_the_player_still_answers
