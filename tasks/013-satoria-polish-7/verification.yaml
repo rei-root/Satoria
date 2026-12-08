@@ -1,0 +1,79 @@
+task_id: 013-satoria-polish-7
+ts: '2026-12-08T21:16:31+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+  - id: AC5
+    verified: true
+  - id: AC6
+    verified: true
+  - id: AC7
+    verified: true
+  - id: AC8
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC6
+  - AC7
+  - AC8
+  - R1
+  - R2
+  - R3
+  - R4
+  - R5
+  - R6
+  - R7
+  - R8
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T013_e2e_oracle
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_polish7.py::test_the_panel_clips_its_content
+  - tests/unit/test_polish7.py::test_the_waves_are_thin_impulses
+  - tests/unit/test_polish7.py::test_the_waves_vanish_without_signal
+  - tests/unit/test_polish7.py::test_the_repeat_icon_is_tinted
+  - tests/unit/test_polish7.py::test_the_accent_survives_the_panel
+  - tests/unit/test_polish7.py::test_the_settings_close_is_animated
+  - tests/unit/test_polish7.py::test_the_library_toggle_is_quiet
+  - tests/integration/test_owner_polish7.py::test_the_panel_content_is_clipped
+  - tests/integration/test_owner_polish7.py::test_the_waves_follow_the_specification
+  - tests/integration/test_owner_polish7.py::test_the_repeat_icons_are_one_color
+  - tests/integration/test_owner_polish7.py::test_the_settings_are_spaced_and_split
+  - tests/integration/test_owner_polish7.py::test_the_accent_is_not_lost_in_the_panel
+  - tests/integration/test_owner_polish7.py::test_the_settings_window_is_its_own_area
+  - tests/integration/test_owner_polish7.py::test_the_library_toggle_is_quiet
+  - tests/e2e/test_satoria_polish7.py::test_oracle_script_is_green
+  stdout_tail: '...............                                                          [100%]
+
+    15 passed in 708.63s (0:11:48)
+
+    '
+  passed: 15
+combined: accepted
