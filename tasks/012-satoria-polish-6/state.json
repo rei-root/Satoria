@@ -12,8 +12,8 @@
       "SRC-012-08"
     ]
   },
-  "current_actor": "тестописатель",
+  "current_actor": "кодер",
   "pending_actions": [],
   "schema_version": 1,
-  "state": "тесты"
+  "state": "код"
 }
