@@ -1,5 +1,13 @@
 {
-  "context": {},
+  "context": {
+    "research_ids": [
+      "SRC-012-01",
+      "SRC-012-02",
+      "SRC-012-03",
+      "SRC-012-04",
+      "SRC-012-05"
+    ]
+  },
   "current_actor": "ba",
   "pending_actions": [],
   "schema_version": 1,
