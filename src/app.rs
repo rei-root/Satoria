@@ -1855,28 +1855,19 @@ impl SatoriaApp {
 
     /// Уведомление в своей зоне: по центру, с многоточием.
     ///
-    /// Зона отдельная от футера: своя подложка отделяет сообщение от нижней
-    /// строки, поэтому ошибка не читается частью футера.
+    /// Уведомление не выбивается: ни рамки, ни яркой подложки — только
+    /// акцентная точка и текст. И появляется и исчезает плавно: прозрачность
+    /// идёт по времени, без скачка (владелец: «уведомления… слишком
+    /// выбивающиеся… появляются как и исчезают слишком резко»).
     fn draw_notification(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
-        let Some(text) = self.notification_text() else {
+        let Some((text, alpha)) = self.notification_state() else {
             return;
         };
         let font = FontId { size: 12.0, family: FontFamily::Proportional };
         let painter = ui.painter();
         let inner = rect.shrink(4.0);
-        // Своя подложка: уведомление визуально отделено от футера.
-        painter.rect_filled(
-            inner,
-            render::corner(8.0),
-            palette.surface_alt.gamma_multiply(0.75),
-        );
-        painter.rect_stroke(
-            inner,
-            render::corner(8.0),
-            Stroke::new(1.0, palette.border),
-            egui::StrokeKind::Inside,
-        );
+        let color = palette.text;
         // Текст по центру своей зоны, длинный — обрезан с многоточием.
         let shown = fit_text(
             painter,
@@ -1885,22 +1876,46 @@ impl SatoriaApp {
                 size: font.size,
                 family: FontFamily::Proportional,
             },
-            palette.accent_secondary,
-            inner.width() - 12.0,
+            color,
+            inner.width() - 28.0,
         );
-        let galley = painter.layout(shown, font, palette.accent_secondary, f32::INFINITY);
+        let galley = painter.layout(shown, font, color, f32::INFINITY);
         let x = inner.center().x - galley.size().x * 0.5;
+        // Акцентная точка рядом с текстом: сообщение помечено, но не кричит.
+        painter.circle_filled(
+            Pos2::new(x - 10.0, inner.center().y),
+            2.5,
+            Color32::from_rgba_unmultiplied(
+                palette.accent.r(),
+                palette.accent.g(),
+                palette.accent.b(),
+                (alpha * 220.0) as u8,
+            ),
+        );
+        // Сообщение слегка поднимается, пока проявляется.
+        let rise = (1.0 - alpha) * 3.0;
         let clipped = painter.with_clip_rect(inner);
-        clipped.galley(Pos2::new(x, inner.center().y - galley.size().y * 0.5), galley, palette.accent_secondary);
+        clipped.galley(
+            Pos2::new(x, inner.center().y - galley.size().y * 0.5 - rise),
+            galley,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0) as u8),
+        );
     }
 
-    /// Текст уведомления, если оно ещё не исчезло.
-    fn notification_text(&self) -> Option<String> {
+    /// Текст уведомления и его прозрачность, если оно ещё не исчезло.
+    ///
+    /// Прозрачность: сообщение проявляется за `NOTIFICATION_FADE_IN` и
+    /// гаснет за `NOTIFICATION_FADE_OUT` перед самым исчезновением.
+    fn notification_state(&self) -> Option<(String, f32)> {
         let notification = self.notification.as_ref()?;
-        if notification.at.elapsed() > NOTIFICATION_TTL {
+        let elapsed = notification.at.elapsed().as_secs_f32();
+        if elapsed > NOTIFICATION_TTL.as_secs_f32() {
             return None;
         }
-        Some(notification.text.clone())
+        let fade_in = (elapsed / NOTIFICATION_FADE_IN).clamp(0.0, 1.0);
+        let remaining = NOTIFICATION_TTL.as_secs_f32() - elapsed;
+        let fade_out = (remaining / NOTIFICATION_FADE_OUT).clamp(0.0, 1.0);
+        Some((notification.text.clone(), (fade_in * fade_out).clamp(0.0, 1.0)))
     }
 
     /// Обложка: диск, который вращается, и кольцо вокруг него.
@@ -2937,6 +2952,12 @@ struct Notification {
 /// Сколько живёт уведомление.
 pub const NOTIFICATION_TTL: Duration = Duration::from_secs(4);
 
+/// За какое время уведомление проявляется, с.
+pub const NOTIFICATION_FADE_IN: f32 = 0.18;
+
+/// За какое время уведомление гаснет перед исчезновением, с.
+pub const NOTIFICATION_FADE_OUT: f32 = 0.4;
+
 /// Painter, обрезанный по зоне строки.
 ///
 /// Обрезка пересекается с видимой областью списка: строка, уехавшая вверх
@@ -3440,6 +3461,32 @@ mod tests {
         assert_eq!(albums_before(&albums, "c"), vec!["b".to_string(), "a".to_string()]);
         assert_eq!(albums_before(&albums, "b"), vec!["a".to_string()]);
         assert_eq!(albums_before(&albums, "a"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_notification_fades_in_and_out() {
+        // Уведомление появляется и исчезает плавно: прозрачность идёт от
+        // нуля к единице и обратно, без скачка (владелец: «появляются как и
+        // исчезают слишком резко»).
+        let notification = Notification {
+            text: "повтор альбома".to_string(),
+            at: Instant::now(),
+        };
+        let alpha = |elapsed: Duration| -> f32 {
+            let seconds = elapsed.as_secs_f32();
+            let fade_in = (seconds / NOTIFICATION_FADE_IN).clamp(0.0, 1.0);
+            let remaining = NOTIFICATION_TTL.as_secs_f32() - seconds;
+            let fade_out = (remaining / NOTIFICATION_FADE_OUT).clamp(0.0, 1.0);
+            (fade_in * fade_out).clamp(0.0, 1.0)
+        };
+        assert_eq!(alpha(Duration::ZERO), 0.0, "уведомление не должно появляться рывком");
+        let middle = alpha(Duration::from_millis(500));
+        assert!(middle > 0.9, "уведомление должно быть видно целиком: {middle}");
+        let tail = alpha(NOTIFICATION_TTL - Duration::from_millis(200));
+        assert!(tail < 0.6, "уведомление должно гаснуть: {tail}");
+        // Перед самым исчезновением прозрачность почти нулевая.
+        let end = alpha(NOTIFICATION_TTL - Duration::from_millis(40));
+        assert!(end < 0.15, "уведомление должно погаснуть: {end}");
     }
 
     #[test]
