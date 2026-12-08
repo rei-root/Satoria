@@ -518,14 +518,14 @@ pub fn floor_shapes(
     shapes.push(glow_shape(
         accent_points.clone(),
         9.0,
-        with_alpha(palette.accent, (glow * 34.0) as u8),
+        with_alpha(palette.accent, (glow * 26.0) as u8),
     ));
     let mut mass = accent_points;
     mass.push(Pos2::new(rect.right(), baseline));
     mass.push(Pos2::new(rect.left(), baseline));
     shapes.push(fill_shape(
         mass,
-        with_alpha(palette.accent, (glow * 46.0) as u8),
+        with_alpha(palette.accent, (glow * 30.0) as u8),
     ));
     add_wave(
         &mut shapes,
@@ -533,7 +533,7 @@ pub fn floor_shapes(
         baseline,
         palette.accent,
         glow,
-        95.0,
+        72.0,
         5.0,
     );
 
