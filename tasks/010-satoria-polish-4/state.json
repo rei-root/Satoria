@@ -1,5 +1,10 @@
 {
-  "context": {},
+  "context": {
+    "research_ids": [
+      "SRC-010-01",
+      "SRC-010-02"
+    ]
+  },
   "current_actor": "человек",
   "pending_actions": [],
   "schema_version": 1,
