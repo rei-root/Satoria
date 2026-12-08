@@ -635,6 +635,26 @@ pub fn panel_content_ui(ui: &mut Ui, panel: Rect) -> Ui {
     content
 }
 
+/// Палитры содержимого панели: альбомов и треков.
+///
+/// Альбомы уезжают влево и гаснут, треки выезжают справа и проявляются.
+/// Палитра приложения от этого не меняется: акцент, посчитанный по обложке
+/// трека при клике в панели, не затирается (владелец: «Акцентный цвет все
+/// еще не берется автоматически с обложки трека если включать вручную из
+/// меню слева трек напрямую, но при автоматическом переключении и со
+/// стрелочек он принимает новый акцентный цвет»).
+pub fn panel_content_palettes(
+    palette: &Palette,
+    opacity: f32,
+    progress: f32,
+) -> (Palette, Palette) {
+    let progress = progress.clamp(0.0, 1.0);
+    (
+        palette.faded(opacity * (1.0 - progress)),
+        palette.faded(opacity * progress),
+    )
+}
+
 /// Доля пути панели, пройденная за `elapsed` секунд от начала хода.
 ///
 /// Кривая сглаженного шага: скорость на обоих концах нулевая, поэтому ни
@@ -1401,9 +1421,13 @@ impl SatoriaApp {
         // место, этого быть не должно, все должно быть в рамках этого окна»).
         let mut panel = panel_content_ui(ui, rect);
 
-        // Содержимое рисуется приглушённой палитрой: панель уезжает вместе с
-        // содержимым, а не остаётся в узкой полосе.
-        self.palette = palette.faded(opacity);
+        // Содержимое рисуется приглушённой копией палитры: панель уезжает
+        // вместе с содержимым, а не остаётся в узкой полосе. Копия — не сама
+        // палитра приложения: иначе акцент, посчитанный по обложке трека при
+        // клике в панели, затирался бы (владелец: «Акцентный цвет все еще не
+        // берется автоматически с обложки трека если включать вручную из меню
+        // слева трек напрямую»).
+        let faded = palette.faded(opacity);
 
         // Шапка (поиск и иконки вкладок): при сворачивании исчезает сразу, при
         // раскрытии — по ходу раскрытия, как только панель стала достаточно
@@ -1426,7 +1450,7 @@ impl SatoriaApp {
                     Pos2::new(search_rect.left() + 9.0, search_rect.center().y),
                     15.0,
                     Icon::Search,
-                    self.palette.text_muted,
+                    faded.text_muted,
                 );
                 column.add_space(16.0);
                 column.add(
@@ -1462,16 +1486,16 @@ impl SatoriaApp {
                         Sense::click(),
                     );
                     let color = if selected {
-                        self.palette.accent
+                        faded.accent
                     } else if response.hovered() {
-                        self.palette.text
+                        faded.text
                     } else {
-                        self.palette.text_muted
+                        faded.text_muted
                     };
                     if selected {
                         column
                             .painter()
-                            .rect_filled(target, render::corner(7.0), self.palette.surface_alt);
+                            .rect_filled(target, render::corner(7.0), faded.surface_alt);
                     }
                     self.icons.draw(column.painter(), target.center(), 20.0, icon, color);
                     if response.clicked() {
@@ -1497,12 +1521,14 @@ impl SatoriaApp {
             LibraryView::Albums => {
                 let progress = self.album_slide.clamp(0.0, 1.0);
                 let width = list_rect.width();
+                // Палитры содержимого: альбомы гаснут, треки проявляются.
+                let (albums_palette, tracks_palette) =
+                    panel_content_palettes(&palette, opacity, progress);
                 // Альбомы: уезжают влево и гаснут.
                 let albums_rect = Rect::from_min_size(
                     list_rect.min - Vec2::new(width * progress, 0.0),
                     list_rect.size(),
                 );
-                self.palette = palette.faded(opacity * (1.0 - progress));
                 {
                     let mut albums_ui = column.new_child(
                         egui::UiBuilder::new()
@@ -1512,7 +1538,7 @@ impl SatoriaApp {
                     egui::ScrollArea::vertical()
                         .id_salt("library-albums")
                         .auto_shrink([false, false])
-                        .show(&mut albums_ui, |ui| self.draw_album_list(ui));
+                        .show(&mut albums_ui, |ui| self.draw_album_list(ui, &albums_palette));
                 }
                 // Треки развёрнутого альбома: выезжают справа и проявляются.
                 if let Some(name) = self.expanded_album.clone() {
@@ -1520,7 +1546,6 @@ impl SatoriaApp {
                         list_rect.min + Vec2::new(width * (1.0 - progress), 0.0),
                         list_rect.size(),
                     );
-                    self.palette = palette.faded(opacity * progress);
                     {
                         let mut tracks_ui = column.new_child(
                             egui::UiBuilder::new()
@@ -1530,7 +1555,9 @@ impl SatoriaApp {
                         egui::ScrollArea::vertical()
                             .id_salt("library-tracks")
                             .auto_shrink([false, false])
-                            .show(&mut tracks_ui, |ui| self.draw_album_tracks(ui, &name));
+                            .show(&mut tracks_ui, |ui| {
+                                self.draw_album_tracks(ui, &name, &tracks_palette)
+                            });
                     }
                 }
             }
@@ -1538,18 +1565,15 @@ impl SatoriaApp {
                 egui::ScrollArea::vertical()
                     .id_salt("library-playlists")
                     .auto_shrink([false, false])
-                    .show(&mut column, |ui| self.draw_playlists(ui));
+                    .show(&mut column, |ui| self.draw_playlists(ui, &faded));
             }
             LibraryView::Queue => {
                 egui::ScrollArea::vertical()
                     .id_salt("library-queue")
                     .auto_shrink([false, false])
-                    .show(&mut column, |ui| self.draw_queue(ui));
+                    .show(&mut column, |ui| self.draw_queue(ui, &faded));
             }
         }
-        // Палитра возвращается: остальной интерфейс не гаснет вместе с
-        // панелью.
-        self.palette = palette;
     }
 
     /// Насколько открыта панель библиотеки: 0 — свернута, 1 — развёрнута.
@@ -1576,8 +1600,7 @@ impl SatoriaApp {
     /// Раскрытый альбом заменяет список альбомов: панель показывает треки
     /// именно этого альбома, по номеру трека.
     /// Список альбомов панели.
-    fn draw_album_list(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
+    fn draw_album_list(&mut self, ui: &mut Ui, palette: &Palette) {
         let albums: Vec<(String, String, usize)> = self
             .visible_album_names()
             .into_iter()
@@ -1597,7 +1620,7 @@ impl SatoriaApp {
             return;
         }
         for (name, artist, count) in albums {
-            self.album_row(ui, &name, &artist, count);
+            self.album_row(ui, &name, &artist, count, palette);
         }
     }
 
@@ -1620,8 +1643,7 @@ impl SatoriaApp {
     }
 
     /// Содержимое развёрнутого альбома: треки по номеру и кнопка «назад».
-    fn draw_album_tracks(&mut self, ui: &mut Ui, name: &str) {
-        let palette = self.palette;
+    fn draw_album_tracks(&mut self, ui: &mut Ui, name: &str, palette: &Palette) {
         let tracks: Vec<Track> = self
             .library
             .albums
@@ -1689,13 +1711,12 @@ impl SatoriaApp {
         // строки обрезаются её видимой областью.
         ui.add_space(4.0);
         for track in tracks {
-            self.track_row(ui, &track, false, false);
+            self.track_row(ui, &track, false, false, palette);
         }
     }
 
     /// Блок альбома: обложка, название, исполнитель, число треков.
-    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize) {
-        let palette = self.palette;
+    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize, palette: &Palette) {
         let height = 52.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
@@ -1722,7 +1743,7 @@ impl SatoriaApp {
             .and_then(|album| album.tracks.first())
             .cloned();
         match cover_track {
-            Some(track) => self.mini_cover(painter, cover_rect, &track),
+            Some(track) => self.mini_cover(painter, cover_rect, &track, palette),
             None => self.icons.draw(
                 painter,
                 cover_rect.center(),
@@ -1779,8 +1800,14 @@ impl SatoriaApp {
     }
 
     /// Строка трека: номер, мини-обложка, название, исполнитель.
-    fn track_row(&mut self, ui: &mut Ui, track: &Track, current: bool, removable: bool) {
-        let palette = self.palette;
+    fn track_row(
+        &mut self,
+        ui: &mut Ui,
+        track: &Track,
+        current: bool,
+        removable: bool,
+        palette: &Palette,
+    ) {
         let height = 50.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
@@ -1820,7 +1847,7 @@ impl SatoriaApp {
             ),
             Vec2::splat(cover_size),
         );
-        self.mini_cover(painter, cover_rect, track);
+        self.mini_cover(painter, cover_rect, track, palette);
         let text_x = cover_rect.max.x + 10.0;
         let reserved = if removable { 22.0 } else { 8.0 };
         let title_rect = Rect::from_min_size(
@@ -1929,7 +1956,7 @@ impl SatoriaApp {
     }
 
     /// Миниатюра обложки трека: обложка или стандартная заглушка.
-    fn mini_cover(&mut self, painter: &Painter, rect: Rect, track: &Track) {
+    fn mini_cover(&mut self, painter: &Painter, rect: Rect, track: &Track, palette: &Palette) {
         let key = track.key();
         if !self.cover_cache.contains_key(&key) {
             let ctx = self.ctx.clone();
@@ -1981,7 +2008,7 @@ impl SatoriaApp {
                     rect.center(),
                     Vec2::new(rect.width() * 0.54, rect.width() * 0.647),
                     Icon::NoCover,
-                    self.palette.accent,
+                    palette.accent,
                     egui::Rect::from_min_max(
                         egui::Pos2::new(0.231, 0.219),
                         egui::Pos2::new(0.734, 0.822),
@@ -1992,8 +2019,7 @@ impl SatoriaApp {
     }
 
     /// Список пользовательских плейлистов.
-    fn draw_playlists(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
+    fn draw_playlists(&mut self, ui: &mut Ui, palette: &Palette) {
         let mut new_name = String::new();
         ui.horizontal(|ui| {
             ui.add(
@@ -2081,15 +2107,14 @@ impl SatoriaApp {
             }
             for key in &playlist.tracks {
                 if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
-                    self.track_row(ui, &track, false, false);
+                    self.track_row(ui, &track, false, false, palette);
                 }
             }
         }
     }
 
     /// Список очереди воспроизведения.
-    fn draw_queue(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
+    fn draw_queue(&mut self, ui: &mut Ui, palette: &Palette) {
         let items = self.queue.items().to_vec();
         let position = self.queue.position();
         if items.is_empty() {
@@ -2102,7 +2127,7 @@ impl SatoriaApp {
         }
         for (index, key) in items.iter().enumerate() {
             if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
-                self.track_row(ui, &track, index == position, true);
+                self.track_row(ui, &track, index == position, true, palette);
             }
         }
     }
@@ -4405,6 +4430,31 @@ mod tests {
             "содержимое панели обрезано её прямоугольником"
         );
         assert_eq!(clips.1, panel, "уехавший список обрезан панелью");
+    }
+
+    #[test]
+    fn the_accent_survives_the_panel() {
+        // Клик по треку в панели меняет акцент: панель гасит содержимое
+        // копией палитры, а палитру приложения не трогает (владелец: «Акцентный
+        // цвет все еще не берется автоматически с обложки трека если включать
+        // вручную из меню слева трек напрямую, но при автоматическом
+        // переключении и со стрелочек он принимает новый акцентный цвет»).
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let mut app_palette = palette;
+        let (albums, tracks) = panel_content_palettes(&app_palette, 1.0, 0.5);
+        assert_eq!(app_palette.accent, palette.accent, "палитра панели — копия");
+        // Содержимое панели приглушено: альбомы гаснут, треки проявляются.
+        assert_ne!(albums.accent, app_palette.accent, "альбомы должны гаснуть");
+        assert_ne!(tracks.accent, app_palette.accent, "треки должны проявляться");
+        // Акцент, посчитанный по обложке трека, переживает отрисовку панели.
+        let new_accent = Color32::from_rgb(0x2E, 0xE6, 0xD6);
+        app_palette.accent = new_accent;
+        let (albums, _) = panel_content_palettes(&app_palette, 1.0, 0.5);
+        assert_eq!(
+            app_palette.accent, new_accent,
+            "акцент не должен затираться панелью"
+        );
+        assert_ne!(albums.accent, new_accent, "содержимое панели приглушено");
     }
 
     #[test]
