@@ -3145,9 +3145,8 @@ impl SatoriaApp {
                     for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
                         let selected = self.accent_source() == AccentSource::Preset
                             && self.settings.accent_preset == index;
-                        let rect = Rect::from_min_size(ui.min_rect().min, Vec2::splat(18.0));
-                        let response =
-                            ui.interact(rect, ui.scope_id().with(("preset", index)), Sense::click());
+                        let (rect, response) =
+                            ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
                         ui.painter().rect_filled(rect, render::corner(4.0), *color);
                         if selected {
                             ui.painter().rect_stroke(
@@ -3161,7 +3160,7 @@ impl SatoriaApp {
                             self.settings.accent_preset = index;
                             self.set_accent_source(AccentSource::Preset);
                         }
-                        ui.allocate_space(Vec2::new(22.0, 18.0));
+                        ui.add_space(4.0);
                     }
                 });
                 // Ручной выбор цвета: оттенок и светлота.
