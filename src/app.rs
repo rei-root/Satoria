@@ -399,6 +399,30 @@ impl ColumnLayout {
     }
 }
 
+/// Сглаженная линия по вершинам столбиков.
+///
+/// По точкам идёт ломаная, а здесь — плавная кривая: огибающая волны не
+/// должна дрожжать.
+pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut result = Vec::with_capacity(points.len());
+    for index in 0..points.len() {
+        let start = index.saturating_sub(2);
+        let end = (index + 3).min(points.len());
+        let mut x = 0.0;
+        let mut y = 0.0;
+        for point in &points[start..end] {
+            x += point.x;
+            y += point.y;
+        }
+        let count = (end - start) as f32;
+        result.push(Pos2::new(x / count, y / count));
+    }
+    result
+}
+
 /// Значение спектра для полосы под плеером.
 ///
 /// Полос под полосами спектра больше, чем самих полос спектра, поэтому
@@ -1852,6 +1876,9 @@ impl SatoriaApp {
         // Свечение пола: энергия музыки и пульс доли.
         let glow = 0.55 + energy.sqrt() * 0.5 + pulse * 0.35;
         let clipped = painter.with_clip_rect(rect);
+        // Вершины столбиков: из них получается акцентная огибающая — вторая
+        // волна, как в референсном видео.
+        let mut tops: Vec<Pos2> = Vec::with_capacity(count);
         for index in 0..count {
             // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
             // этого пол был бы еле виден.
@@ -1862,19 +1889,18 @@ impl SatoriaApp {
                 Pos2::new(x, baseline - height),
                 Vec2::new(bar_width, height),
             );
-            let mix = index as f32 / count.max(1) as f32;
-            let color = palette.accent.lerp_to_gamma(palette.accent_secondary, mix);
+            tops.push(Pos2::new(bar.center().x, bar.min.y));
             // Ореол полосы — мягкий свет вокруг неё.
             clipped.rect_filled(
                 bar.expand(3.0),
                 render::corner(4.0),
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (glow * 30.0) as u8),
+                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 26.0) as u8),
             );
-            // Сама полоса.
+            // Сама полоса: белая, как столбики волны в референсе.
             clipped.rect_filled(
                 bar,
                 render::corner(2.0),
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (glow * 190.0) as u8),
+                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 200.0) as u8),
             );
             // Отражение под базовой линией: полоса «отражается» в полу.
             for copy in 1..=FLOOR_REFLECTIONS {
@@ -1886,14 +1912,20 @@ impl SatoriaApp {
                 clipped.rect_filled(
                     reflect,
                     render::corner(1.0),
-                    Color32::from_rgba_unmultiplied(
-                        color.r(),
-                        color.g(),
-                        color.b(),
-                        (glow * 70.0 / copy as f32) as u8,
-                    ),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 55.0 / copy as f32) as u8),
                 );
             }
+        }
+        // Акцентная огибающая над столбиками: вторая волна пола.
+        let envelope = smooth_tops(&tops);
+        for pair in envelope.windows(2) {
+            clipped.line_segment(
+                [pair[0], pair[1]],
+                Stroke::new(4.0, palette.accent.gamma_multiply(0.22)),
+            );
+        }
+        for pair in envelope.windows(2) {
+            clipped.line_segment([pair[0], pair[1]], Stroke::new(2.0, palette.accent));
         }
         // Светящаяся линия пола под полосами.
         for index in 0..3 {

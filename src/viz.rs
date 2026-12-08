@@ -19,7 +19,12 @@ pub fn draw_flat(painter: &Painter, rect: Rect, palette: &Palette) {
     );
 }
 
-/// Форма волны: тонкие вертикальные линии, пройденная часть — акцентом.
+/// Форма волны: белые столбики и акцентная огибающая, как в референсе.
+///
+/// В референсном видео две волны: ярко-белая (столбики сигнала) и
+/// акцентная (сглаженная огибающая снизу). Обе со свечением
+/// (владелец: «2 "волны", одна ярко-белая, вторая окрашено акцентным
+/// цветом, обе имеют эффект свечения»).
 pub fn draw_waveform(
     painter: &Painter,
     rect: Rect,
@@ -45,6 +50,7 @@ pub fn draw_waveform(
     let center = rect.center().y;
     let half = rect.height() * 0.5;
     let mut silent = true;
+    // Столбики: белые, со свечением. Пройденная часть — ярче.
     for (index, (min, max)) in peaks.iter().enumerate() {
         let x = rect.left() + step * (index as f32 + 0.5);
         let top = center - max * half;
@@ -54,14 +60,27 @@ pub fn draw_waveform(
         }
         let played = index as f32 / count as f32 <= progress;
         let color = if played {
-            palette.accent
+            Color32::WHITE
         } else {
-            palette.text_muted.gamma_multiply(0.55)
+            Color32::WHITE.gamma_multiply(0.45)
         };
+        // Свечение: широкий бледный след под тонкой линией.
+        painter.line_segment(
+            [egui::Pos2::new(x, top), egui::Pos2::new(x, bottom)],
+            Stroke::new(3.0, color.gamma_multiply(0.18)),
+        );
         painter.line_segment(
             [egui::Pos2::new(x, top), egui::Pos2::new(x, bottom)],
             Stroke::new(1.2, color),
         );
+    }
+    // Огибающая: сглаженная нижняя граница сигнала, акцентным цветом.
+    let envelope = lower_envelope(peaks, rect, center, half);
+    for pair in envelope.windows(2) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(4.0, palette.accent.gamma_multiply(0.2)));
+    }
+    for pair in envelope.windows(2) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(2.0, palette.accent));
     }
     if silent {
         // Тишина: ровная линия по центру — сигнал отсутствует, а не сломан.
@@ -73,6 +92,41 @@ pub fn draw_waveform(
             Stroke::new(1.0, palette.text_muted.gamma_multiply(0.4)),
         );
     }
+}
+
+/// Сглаженная нижняя граница сигнала — огибающая волны.
+///
+/// Огибающая идёт по нижнему краю столбиков, как в референсном видео: одна
+/// волна белая, другая акцентная.
+pub fn lower_envelope(
+    peaks: &[(f32, f32)],
+    rect: Rect,
+    center: f32,
+    half: f32,
+) -> Vec<egui::Pos2> {
+    if peaks.is_empty() {
+        return Vec::new();
+    }
+    let count = peaks.len();
+    let step = rect.width() / count as f32;
+    // Скользящее среднее по пяти точкам: огибающая гладкая, без зубцов.
+    let mut points = Vec::with_capacity(count);
+    for index in 0..count {
+        let start = index.saturating_sub(2);
+        let end = (index + 3).min(count);
+        let mut sum = 0.0;
+        let mut weight = 0.0;
+        for value in &peaks[start..end] {
+            sum += value.0;
+            weight += 1.0;
+        }
+        let level = if weight > 0.0 { sum / weight } else { 0.0 };
+        points.push(egui::Pos2::new(
+            rect.left() + step * (index as f32 + 0.5),
+            center - level * half,
+        ));
+    }
+    points
 }
 
 /// Спектр: столбцы с плавным переходом акцента от розового к фиолетовому.
@@ -142,6 +196,28 @@ pub fn draw_pulse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_waveform_has_two_waves() {
+        // Визуализация — две волны, как в референсе: белая и акцентная
+        // огибающая (владелец: «2 "волны", одна ярко-белая, вторая
+        // окрашено акцентным цветом»).
+        let peaks = vec![(-0.2, 0.8), (-0.4, 0.6), (-0.6, 0.4), (-0.3, 0.7)];
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(400.0, 100.0));
+        let envelope = lower_envelope(&peaks, rect, 50.0, 50.0);
+        assert_eq!(envelope.len(), peaks.len());
+        // Огибающая идёт по нижнему краю сигнала: её уровень — среднее
+        // отрицательных значений.
+        assert!(envelope[0].y > 50.0, "огибающая должна быть ниже центра");
+        assert!(envelope[0].y < 50.0 + 0.6 * 50.0);
+        // Сглаженная: соседние точки не прыгают.
+        for pair in envelope.windows(2) {
+            assert!(
+                (pair[0].y - pair[1].y).abs() < 12.0,
+                "огибающая не должна дрожать: {pair:?}"
+            );
+        }
+    }
 
     #[test]
     fn draw_functions_do_not_panic_on_empty_frame() {
