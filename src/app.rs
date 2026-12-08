@@ -2946,7 +2946,15 @@ impl eframe::App for SatoriaApp {
         // визуализация идёт ступеньками.
         let current = self.engine.analysis();
         let viz_alpha = 1.0 - (-dt / VIZ_SMOOTHING).exp();
-        self.viz_frame = self.viz_frame.lerp(&current, viz_alpha);
+        let mut next = self.viz_frame.lerp(&current, viz_alpha);
+        // Трек остановился — сигнала больше нет, но волна не должна обрываться:
+        // визуализация плавно гаснет (владелец: «аудиовизуализаторы при
+        // остановке трека должны плавно стухать, а не фиксировать свое
+        // последнее состояние»).
+        if self.engine.state() == PlayerState::Idle {
+            next = next.silenced(viz_alpha);
+        }
+        self.viz_frame = next;
 
         // Декоративный слой: плотность зависит от площади окна и качества.
         if !self.reduce_motion {

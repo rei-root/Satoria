@@ -73,7 +73,11 @@ impl AnalysisFrame {
     pub fn lerp(&self, other: &Self, t: f32) -> Self {
         let t = t.clamp(0.0, 1.0);
         let mix = |a: f32, b: f32| a + (b - a) * t;
-        let waveform = if self.waveform.len() == other.waveform.len() {
+        let waveform = if other.waveform.is_empty() {
+            // Кадров больше нет (трек остановился): прежняя волна остаётся и
+            // гаснет плавно, а не обрывается.
+            self.waveform.clone()
+        } else if self.waveform.len() == other.waveform.len() {
             self.waveform
                 .iter()
                 .zip(other.waveform.iter())
@@ -82,9 +86,12 @@ impl AnalysisFrame {
                 })
                 .collect()
         } else {
+            // Другой трек — его волна целиком.
             other.waveform.clone()
         };
-        let spectrum = if self.spectrum.len() == other.spectrum.len() {
+        let spectrum = if other.spectrum.is_empty() {
+            self.spectrum.clone()
+        } else if self.spectrum.len() == other.spectrum.len() {
             self.spectrum
                 .iter()
                 .zip(other.spectrum.iter())
@@ -98,6 +105,25 @@ impl AnalysisFrame {
             spectrum,
             energy: mix(self.energy, other.energy),
             tempo_bpm: other.tempo_bpm,
+        }
+    }
+
+    /// Приглушить сигнал: волна и спектр затухают в ноль.
+    ///
+    /// Когда трек остановился, кадров больше нет, но визуализация не должна
+    /// замирать на последнем состоянии (владелец: «аудиовизуализаторы при
+    /// остановке трека должны плавно стухать»).
+    pub fn silenced(&self, t: f32) -> Self {
+        let k = (1.0 - t.clamp(0.0, 1.0)).max(0.0);
+        Self {
+            waveform: self
+                .waveform
+                .iter()
+                .map(|(min, max)| (min * k, max * k))
+                .collect(),
+            spectrum: self.spectrum.iter().map(|value| value * k).collect(),
+            energy: self.energy * k,
+            tempo_bpm: self.tempo_bpm,
         }
     }
 }
@@ -379,6 +405,48 @@ pub type SharedFrame = Arc<Mutex<AnalysisFrame>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_visualizer_fades_out_instead_of_freezing() {
+        // Трек остановился: кадров больше нет, но волна гаснет плавно, а не
+        // замирает на последнем состоянии (владелец: «аудиовизуализаторы при
+        // остановке трека должны плавно стухать»).
+        let mut frame = AnalysisFrame {
+            waveform: vec![(-0.5, 0.5); 8],
+            spectrum: vec![0.4; 8],
+            energy: 0.3,
+            tempo_bpm: 120.0,
+        };
+        // Кадров больше нет — прежняя волна остаётся.
+        let empty = AnalysisFrame::default();
+        frame = frame.lerp(&empty, 0.5);
+        assert_eq!(frame.waveform.len(), 8);
+        assert!(frame.waveform[0].1 > 0.0, "волна не должна обрываться сразу");
+        // И гаснет: шаг за шагом к нулю.
+        frame = frame.silenced(0.5);
+        assert!(frame.waveform[0].1 <= 0.25, "волна должна гаснуть: {}", frame.waveform[0].1);
+        assert!(frame.spectrum[0] <= 0.2, "спектр должен гаснуть: {}", frame.spectrum[0]);
+        frame = frame.silenced(1.0);
+        assert_eq!(frame.waveform[0].1, 0.0);
+        assert_eq!(frame.spectrum[0], 0.0);
+    }
+
+    #[test]
+    fn a_new_track_replaces_the_waveform_at_once() {
+        // Новый трек — его волна целиком: иначе визуализация осталась бы
+        // пустой после правки слияния кадров.
+        let mut frame = AnalysisFrame::default();
+        let track = AnalysisFrame {
+            waveform: vec![(-0.5, 0.5); 16],
+            spectrum: vec![0.5; 16],
+            energy: 0.2,
+            tempo_bpm: 100.0,
+        };
+        frame = frame.lerp(&track, 0.5);
+        assert_eq!(frame.waveform.len(), 16);
+        assert_eq!(frame.spectrum.len(), 16);
+        assert!(frame.waveform[0].1 > 0.0);
+    }
 
     #[test]
     fn silence_gives_flat_waveform() {
