@@ -2,11 +2,11 @@
 # Оракул задачи 008-satoria-polish-2.
 #
 # Проверяет то, что чинится в этой задаче:
-#   1. анимация идёт в высоком качестве: собственный тик не реже 30 Гц;
-#   2. в отчёте --play видны оценка темпа и энергия;
-#   3. на реальных треках темп оценивается (60…190 BPM), энергия ненулевая;
-#   4. новое кольцо автора лежит в репозитории вместе с растром;
-#   5. релизная сборка без ошибок;
+#   1. релизная сборка без ошибок;
+#   2. анимация идёт в высоком качестве: собственный тик не реже 30 Гц;
+#   3. в отчёте --play видны оценка темпа и энергия;
+#   4. на реальных треках темп оценивается (60…190 BPM), энергия ненулевая;
+#   5. новое кольцо автора лежит в репозитории вместе с растром;
 #   6. все тесты Rust зелёные;
 #   7. тесты pytest зелёные;
 #   8. входные материалы (PDF, PNG, видео) не попали в репозиторий;
@@ -29,7 +29,15 @@ step() {
     printf '\n=== %s ===\n' "$1"
 }
 
-step "1/12 анимация идёт в высоком качестве"
+step "1/12 релизная сборка"
+# Предупреждения компилятора в отчёт не попадают: интересует только ошибка.
+if ! cargo build --release --quiet >/tmp/satoria-oracle-008-build.log 2>&1; then
+    cat /tmp/satoria-oracle-008-build.log
+    echo "релизная сборка упала"
+    exit 1
+fi
+
+step "2/12 анимация идёт в высоком качестве"
 python3 - <<'PY'
 import re
 from pathlib import Path
@@ -46,7 +54,7 @@ assert not slow, (
 print("частота кадров:", ", ".join(values))
 PY
 
-step "2/12 в отчёте --play видны темп и энергия"
+step "3/12 в отчёте --play видны темп и энергия"
 python3 - <<'PY'
 import json
 import subprocess
@@ -68,7 +76,7 @@ assert 0.0 <= float(data["energy"]) <= 1.0, f"энергия вне диапаз
 print(f"tempo_bpm={data['tempo_bpm']} energy={data['energy']}")
 PY
 
-step "3/12 темп оценивается на реальных треках"
+step "4/12 темп оценируется на реальных треках"
 if [ -d "$MUSIC_DIR" ]; then
     python3 - "$MUSIC_DIR" <<'PY'
 import json
@@ -94,6 +102,10 @@ for track in tracks:
     )
     assert result.returncode == 0, f"{track.name}: {result.stderr}"
     data = json.loads(result.stdout)
+    assert "tempo_bpm" in data, (
+        f"{track.name}: в отчёте --play нет оценки темпа: {sorted(data)}"
+    )
+    assert "energy" in data, f"{track.name}: в отчёте --play нет энергии: {sorted(data)}"
     tempo = float(data["tempo_bpm"])
     energy = float(data["energy"])
     assert 60.0 <= tempo <= 190.0, (
@@ -108,7 +120,7 @@ else
     echo "папки с музыкой нет ($MUSIC_DIR) — замер темпа пропущен"
 fi
 
-step "4/12 новое кольцо автора в репозитории"
+step "5/12 новое кольцо автора в репозитории"
 python3 - <<'PY'
 import struct
 from pathlib import Path
@@ -128,9 +140,6 @@ assert width >= 256 and height >= 256, (
 )
 print(f"кольцо: {svg.name} → {png.name} ({width}×{height})")
 PY
-
-step "5/12 релизная сборка"
-cargo build --release --quiet
 
 step "6/12 тесты Rust"
 cargo test --all-targets --quiet
