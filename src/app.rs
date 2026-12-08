@@ -2411,8 +2411,12 @@ impl SatoriaApp {
                     Stroke::new(1.2, color),
                 );
                 // Меню: своё окно с анимацией высоты и прозрачности.
+                // Закрывается сразу: закрывающееся окно оставляет после себя
+                // висящие «скоростя» (владелец: «при скрытии остаются
+                // ненадолго "скоростя", потом исчезают, хотя должны скрываться
+                // сразу»).
                 let progress = self.speed_menu_progress;
-                if progress > 0.01 {
+                if self.speed_menu_open && progress > 0.01 {
                     egui::Popup::from_response(&response)
                         .open(true)
                         .align(egui::RectAlign::TOP_START)
