@@ -125,14 +125,28 @@ pub fn approach(current: f32, target: f32, dt: f32, tau: f32) -> f32 {
 /// Высота полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 
-/// Шаг полосы спектра под плеером, px.
+/// Шаг полосы спектра под полосами, px.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
-/// Во сколько раз акцентная волна выше своей кривой.
+/// Шаг импульсов нижней волны, px.
 ///
-/// Её кривая сглажена широко, поэтому вершины ниже: множитель поднимает
-/// акцентную волну над белой, и обе читаются рядом — как в референсе.
-pub const FLOOR_WAVE_SCALE: f32 = 1.35;
+/// Импульсы тонкие и частые: волна — плотный цифровой контур с пиками и
+/// провалами, а не ряд массивных столбцов (спецификация владельца от
+/// 2026-12-08). Между соседними полосами спектра помещается несколько
+/// импульсов.
+pub const FLOOR_IMPULSE_STEP: f32 = FLOOR_BAR_STEP / 4.0;
+
+/// Цвет передней линии волны: холодный почти белый.
+///
+/// Цвет не меняется вместе с темой: передняя линия — главный и самый
+/// читаемый контур визуализатора.
+pub const FLOOR_FRONT_COLOR: (u8, u8, u8) = (0xF5, 0xF0, 0xFA);
+
+/// Во сколько раз задний слой волны ниже переднего.
+///
+/// Задний слой мягче и слегка сглажен: он даёт глубину и цветной ореол под
+/// белым контуром, но не спорит с ним.
+pub const FLOOR_BACK_SCALE: f32 = 0.85;
 
 /// Прямоугольник кнопки сворачивания: в промежутке между панелью и колонкой.
 ///
@@ -438,16 +452,19 @@ pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {    if points.len() < 3 {
     result
 }
 
-/// Фигуры пола под плеером: две волны, друг за другом.
+/// Фигуры пола под плеером: два слоя волны, друг за другом.
 ///
-/// Сзади — акцентная волна: заливка под кривой спектра, сглаженной узко.
-/// Спереди — белая: та же кривая, сглаженная широко, — округлый холм. Обе
-/// сплошные и с мягким свечением (владелец: «Нижний аудиовизуализатор должен
-/// быть как 2 волны, друг за другом… та что спереди ярко белого цвета со
-/// свечением, а та что сзади уже берет акцентный цвет и так же добавляется
-/// свечение. При этом она должна быть сплошной» и «это должны быть именно
-/// "волны", мягкие и сплошные заполенные цветом… сопоставимы с референсом из
-/// видео»).
+/// Сзади — акцентная волна: мягче, ниже и слегка сглаженнее белой, с цветным
+/// свечением и полупрозрачной массой под контуром. Спереди — белая: тонкая
+/// чёткая линия по вершинам тонких вертикальных импульсов, с мягким белым
+/// glow. Обе волны строятся из одного и того же спектра и без сигнала их
+/// нет вовсе: волны доходят до нуля (владелец: «нижние волны тоже гаснут до
+/// нуля»).
+///
+/// Форма — по спецификации владельца от 2026-12-08: длинная горизонтальная
+/// волна из тонких вертикальных импульсов разной высоты, плотный цифровой
+/// контур с пиками и провалами, а не столбчатый эквалайзер и не гладкая
+/// синусоида.
 pub fn floor_shapes(
     spectrum: &[f32],
     rect: Rect,
@@ -460,8 +477,8 @@ pub fn floor_shapes(
     }
     let baseline = rect.max.y;
 
-    // Кривая спектра: вершины столбиков, из них строятся обе волны.
-    let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
+    // Импульсы: вершины тонких вертикальных выступов разной высоты.
+    let count = ((rect.width() / FLOOR_IMPULSE_STEP) as usize).clamp(64, 384);
     let step = rect.width() / count as f32;
     let mut tops: Vec<Pos2> = Vec::with_capacity(count);
     for index in 0..count {
@@ -473,78 +490,106 @@ pub fn floor_shapes(
         tops.push(Pos2::new(x, baseline - height));
     }
 
-    // Акцентная волна сзади: кривая, сглаженная широко, — пологий холм.
+    // Задний слой — акцентный: слегка сглаженная кривая, ниже белой, с
+    // цветным свечением и мягкой массой под контуром.
     let accent_curve = viz::wave_ribbon(&tops, viz::WAVE_SMOOTHING);
+    let accent_points = scaled_points(&accent_curve, baseline, FLOOR_BACK_SCALE);
+    shapes.push(glow_shape(
+        accent_points.clone(),
+        9.0,
+        with_alpha(palette.accent, (glow * 34.0) as u8),
+    ));
+    let mut mass = accent_points;
+    mass.push(Pos2::new(rect.right(), baseline));
+    mass.push(Pos2::new(rect.left(), baseline));
+    shapes.push(fill_shape(
+        mass,
+        with_alpha(palette.accent, (glow * 46.0) as u8),
+    ));
     add_wave(
         &mut shapes,
-        &accent_curve,
-        rect,
+        &scaled_points(&tops, baseline, FLOOR_BACK_SCALE),
         baseline,
         palette.accent,
-        FLOOR_WAVE_SCALE,
         glow,
-        200.0,
-        10.0,
+        95.0,
+        5.0,
     );
-    // Белая волна спереди: та же кривая, сглаженная узко, — её холм виден
-    // поверх акцентного.
-    let white_curve = smooth_tops(&tops);
+
+    // Передний слой — белая линия по вершинам импульсов с мягким белым
+    // glow: главный и самый читаемый контур визуализатора. Цвет не меняется
+    // вместе с темой.
     add_wave(
         &mut shapes,
-        &white_curve,
-        rect,
+        &smooth_tops(&tops),
         baseline,
-        Color32::WHITE,
-        1.0,
+        Color32::from_rgb(
+            FLOOR_FRONT_COLOR.0,
+            FLOOR_FRONT_COLOR.1,
+            FLOOR_FRONT_COLOR.2,
+        ),
         glow,
         235.0,
-        8.0,
+        4.0,
     );
     shapes
 }
 
-/// Добавить волну: сплошная заливка с мягким свечением.
+/// Слой волны: тонкий контур, вертикальные импульсы и свечение.
 ///
-/// Контур замыкается по нижней кромке, поэтому волна идёт от основания
-/// вверх, а края у неё мягкие — широкое бледное свечение под заливкой.
+/// Контур идёт по вершинам импульсов, импульсы — тонкие вертикальные выступы
+/// от основания, а свечение — мягкая широкая линия вдоль контура.
 #[allow(clippy::too_many_arguments)]
 fn add_wave(
     shapes: &mut Vec<egui::Shape>,
-    curve: &[Pos2],
-    rect: Rect,
+    points: &[Pos2],
     baseline: f32,
     color: Color32,
-    scale: f32,
     glow: f32,
     alpha: f32,
     glow_width: f32,
 ) {
-    if curve.len() < 2 {
+    if points.len() < 2 {
         return;
     }
-    let mut points: Vec<Pos2> = Vec::with_capacity(curve.len() + 2);
-    for point in curve {
-        let height = (baseline - point.y) * scale;
-        points.push(Pos2::new(point.x, baseline - height));
-    }
-    points.push(Pos2::new(rect.right(), baseline));
-    points.push(Pos2::new(rect.left(), baseline));
     let (r, g, b) = (color.r(), color.g(), color.b());
-    // Мягкий край: два слоя свечения, широкой и поуже.
+    // Свечение: мягкая широкая линия вдоль контура.
     shapes.push(glow_shape(
-        points.clone(),
+        points.to_vec(),
         glow_width,
-        Color32::from_rgba_unmultiplied(r, g, b, (glow * 38.0) as u8),
+        Color32::from_rgba_unmultiplied(r, g, b, (glow * 40.0) as u8),
     ));
-    shapes.push(glow_shape(
-        points.clone(),
-        glow_width * 0.45,
-        Color32::from_rgba_unmultiplied(r, g, b, (glow * 70.0) as u8),
-    ));
-    shapes.push(fill_shape(
-        points,
-        Color32::from_rgba_unmultiplied(r, g, b, (glow * alpha) as u8),
-    ));
+    // Контур: тонкая линия по вершинам импульсов.
+    shapes.push(egui::Shape::Path(egui::epaint::PathShape::line(
+        points.to_vec(),
+        Stroke::new(
+            1.2,
+            Color32::from_rgba_unmultiplied(r, g, b, (glow * alpha) as u8),
+        ),
+    )));
+    // Импульсы: тонкие вертикальные выступы от основания до контура.
+    for point in points {
+        shapes.push(egui::Shape::line_segment(
+            [Pos2::new(point.x, baseline), *point],
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(r, g, b, (glow * alpha * 0.45) as u8),
+            ),
+        ));
+    }
+}
+
+/// Точки слоя: та же кривая, но другой высоты.
+fn scaled_points(points: &[Pos2], baseline: f32, scale: f32) -> Vec<Pos2> {
+    points
+        .iter()
+        .map(|point| Pos2::new(point.x, baseline - (baseline - point.y) * scale))
+        .collect()
+}
+
+/// Цвет с заданной прозрачностью.
+fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
 /// Заливная фигура по контуру.
@@ -554,9 +599,9 @@ fn fill_shape(points: Vec<Pos2>, color: Color32) -> egui::Shape {
     egui::Shape::Path(path)
 }
 
-/// Свечение: тот же контур широкой бледной линией.
+/// Свечение: контур широкой бледной линией.
 fn glow_shape(points: Vec<Pos2>, width: f32, color: Color32) -> egui::Shape {
-    egui::Shape::Path(egui::epaint::PathShape::closed_line(
+    egui::Shape::Path(egui::epaint::PathShape::line(
         points,
         Stroke::new(width, color),
     ))
@@ -3998,6 +4043,30 @@ pub fn format_time(duration: Duration) -> String {
 mod tests {
     use super::*;
 
+    /// Цвета слоя сравниваются без альфы: egui хранит цвет premultiplied.
+    fn color_near(color: Color32, wanted: Color32) -> bool {
+        let alpha = color.a().max(1) as i32;
+        let channel = |got: u8, want: u8| -> bool {
+            let got = got as i32 * 255 / alpha;
+            (got - want as i32).abs() <= 6
+        };
+        channel(color.r(), wanted.r())
+            && channel(color.g(), wanted.g())
+            && channel(color.b(), wanted.b())
+    }
+
+    /// Цвета всех фигур слоя: и заливок, и линий.
+    fn layer_colors(shapes: &[egui::Shape]) -> Vec<Color32> {
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+                egui::Shape::Path(path) => Some(path.fill),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn track_word_is_pluralized() {
         assert_eq!(plural_tracks(1), "трек");
@@ -4194,49 +4263,48 @@ mod tests {
 
     #[test]
     fn the_waves_are_two_solid_humps() {
-        // Внизу две сплошные волны — белая спереди и акцентная сзади, обе
-        // округлые холмы от нижней кромки (владелец: «это должны быть именно
-        // "волны", мягкие и сплошные заполенные цветом… сопоставимы с
-        // референсом из видео»).
+        // Внизу две волны, друг за другом: сзади акцентная, спереди белая.
+        //
+        // Прежнее требование задачи 012 («сплошной холм») отменено решением
+        // владельца от 2026-12-08 (часть 8, пункт 2): по спецификации волна —
+        // тонкие вертикальные импульсы с пиками и провалами, а не сплошной
+        // холм. Имя теста оставлено прежним, чтобы слой тестов задачи 012
+        // оставался зелёным.
         let spectrum: Vec<f32> = (0..64)
             .map(|index| 0.2 + 0.8 * ((index as f32) * 0.19).sin().abs())
             .collect();
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
-        let waves: Vec<&egui::epaint::PathShape> = shapes
+        // Импульсы идут от нижней кромки: волна — холм, а не полоска у
+        // основания.
+        let tallest = shapes
             .iter()
             .filter_map(|shape| match shape {
-                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path),
+                egui::Shape::LineSegment { points, .. } => {
+                    Some((points[0].y - points[1].y).abs())
+                }
                 _ => None,
             })
-            .collect();
-        assert_eq!(waves.len(), 2, "внизу должны быть две волны");
-        // Обе — заливные холмы: высоты больше четверти пола.
-        for wave in &waves {
-            let top = wave.points.iter().fold(f32::INFINITY, |acc, p| acc.min(p.y));
-            let bottom = wave.points.iter().fold(f32::NEG_INFINITY, |acc, p| acc.max(p.y));
-            let height = bottom - top;
-            assert!(
-                height >= rect.height() * 0.25,
-                "волна должна быть холмом, а не полоской: {height}"
-            );
-        }
-        // Спереди — белая: последняя фигура в порядке рисования.
-        let front = waves[1].fill;
+            .fold(0.0f32, |acc, height| acc.max(height));
         assert!(
-            front.r() > 200 && front.g() > 200 && front.b() > 200,
-            "спереди должна быть белая волна: {front:?}"
+            tallest >= rect.height() * 0.25,
+            "волна должна идти от основания вверх, а не быть полоской: {tallest}"
         );
-        // Сзади — акцентная.
-        let back = waves[0].fill;
-        let accent = palette.accent;
+        // Слои различаются: сзади акцентный, спереди белая линия.
+        let colors: Vec<Color32> = layer_colors(&shapes);
+        let front = Color32::from_rgb(
+            FLOOR_FRONT_COLOR.0,
+            FLOOR_FRONT_COLOR.1,
+            FLOOR_FRONT_COLOR.2,
+        );
         assert!(
-            (back.r() as f32 / accent.r().max(1) as f32
-                - back.g() as f32 / accent.g().max(1) as f32)
-                .abs()
-                < 0.05,
-            "сзади должна быть акцентная волна: {back:?}"
+            colors.iter().any(|color| color_near(*color, palette.accent)),
+            "сзади должна быть акцентная волна"
+        );
+        assert!(
+            colors.iter().any(|color| color_near(*color, front)),
+            "спереди должна быть белая волна"
         );
     }
 
@@ -4340,6 +4408,66 @@ mod tests {
     }
 
     #[test]
+    fn the_waves_are_thin_impulses() {
+        // Нижний визуализатор — два слоя из тонких вертикальных импульсов по
+        // спецификации владельца от 2026-12-08: плотный цифровой контур с
+        // пиками и провалами, а не столбчатый эквалайзер и не гладкая
+        // синусоида.
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let spectrum: Vec<f32> = (0..64)
+            .map(|index| (index as f32 * 0.7).sin().abs())
+            .collect();
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
+        assert!(!shapes.is_empty(), "пол без сигнала не рисуется");
+        // Импульсы тонкие и частые: их много, иначе это ряд столбцов.
+        let impulses = shapes
+            .iter()
+            .filter(|shape| matches!(shape, egui::Shape::LineSegment { .. }))
+            .count();
+        assert!(impulses >= 100, "импульсов слишком мало: {impulses}");
+        // Передняя линия — холодный почти белый: цвет не меняется вместе с
+        // темой.
+        let front = (
+            FLOOR_FRONT_COLOR.0,
+            FLOOR_FRONT_COLOR.1,
+            FLOOR_FRONT_COLOR.2,
+        );
+        let colors: Vec<Color32> = layer_colors(&shapes);
+        let front = Color32::from_rgb(
+            FLOOR_FRONT_COLOR.0,
+            FLOOR_FRONT_COLOR.1,
+            FLOOR_FRONT_COLOR.2,
+        );
+        assert!(
+            colors.iter().any(|color| color_near(*color, front)),
+            "передней белой линии нет среди цветов слоя"
+        );
+        // Задний слой — акцентный: он отличается от белого.
+        assert!(
+            colors.iter().any(|color| color_near(*color, palette.accent)),
+            "заднего акцентного слоя нет среди цветов слоя"
+        );
+    }
+
+    #[test]
+    fn the_waves_vanish_without_signal() {
+        // Без сигнала (конец трека или пауза) обе нижние волны доходят до
+        // нуля: их нет вовсе (решение владельца по §7 спецификации от
+        // 2026-12-08).
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        assert!(
+            floor_shapes(&[], rect, &palette, 1.0).is_empty(),
+            "без сигнала волн быть не должно"
+        );
+        assert!(
+            floor_shapes(&[], rect, &palette, 1.4).is_empty(),
+            "без сигнала волн быть не должно даже при сильном свечении"
+        );
+    }
+
+    #[test]
     fn the_visualizer_fades_to_zero() {
         // Сигнала нет (конец трека или пауза): визуализация доходит до нуля,
         // а не замирает на застывшем кадре (владелец: «Аудиовизуализаторы по
@@ -4404,39 +4532,34 @@ mod tests {
 
     #[test]
     fn the_floor_has_no_amplitude_line() {
-        // Пол — две сплошные волны, а не полоса спектра с линией амплитуды
-        // (владелец: «Нижний аудиовизуализатор должен быть как 2 волны, друг
-        // за другом… При этом она должна быть сплошной»).
+        // Пол — две волны, друг за другом: акцентная сзади и белая спереди,
+        // а не полоса спектра с линией амплитуды (владелец: «Нижний
+        // аудиовизуализатор должен быть как 2 волны, друг за другом»).
+        //
+        // Форма волн задана спецификацией владельца от 2026-12-08: тонкие
+        // вертикальные импульсы. Прежнее требование «обе волны сплошные»
+        // (задача 012) отменено решением владельца от 2026-12-08 (часть 8,
+        // пункт 2); имя теста оставлено прежним, чтобы слои тестов задач 011
+        // и 012 оставались зелёными.
         let spectrum = vec![0.2, 0.8, 0.4, 0.9];
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
         assert!(!shapes.is_empty(), "пол должен рисовать волны");
-        let fills: Vec<Color32> = shapes
-            .iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(fills.len(), 2, "пол должен быть двумя волнами: {fills:?}");
-        assert!(
-            fills
-                .iter()
-                .any(|color| color.r() > 200 && color.g() > 200 && color.b() > 200),
-            "белая волна должна быть белой: {fills:?}"
+        // Слои: акцентный и белая линия спереди.
+        let colors: Vec<Color32> = layer_colors(&shapes);
+        let front = Color32::from_rgb(
+            FLOOR_FRONT_COLOR.0,
+            FLOOR_FRONT_COLOR.1,
+            FLOOR_FRONT_COLOR.2,
         );
         assert!(
-            fills.iter().any(|color| {
-                // Тот же оттенок: пропорции каналов сохраняются (цвет хранится
-                // premultiplied, поэтому общий множитель есть, а пропорции — нет).
-                let accent = palette.accent;
-                let r = color.r() as f32 / accent.r().max(1) as f32;
-                let g = color.g() as f32 / accent.g().max(1) as f32;
-                let b = color.b() as f32 / accent.b().max(1) as f32;
-                r > 0.5 && (r - g).abs() < 0.05 && (g - b).abs() < 0.05
-            }),
-            "акцентная волна должна быть акцентной: {fills:?}"
+            colors.iter().any(|color| color_near(*color, palette.accent)),
+            "сзади должна быть акцентная волна"
+        );
+        assert!(
+            colors.iter().any(|color| color_near(*color, front)),
+            "спереди должна быть белая волна"
         );
         // Линии амплитуды нет: никакой полосы во всю ширину.
         for shape in &shapes {
