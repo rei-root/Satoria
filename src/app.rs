@@ -2470,10 +2470,7 @@ impl SatoriaApp {
         if elapsed > NOTIFICATION_TTL.as_secs_f32() {
             return None;
         }
-        let fade_in = (elapsed / NOTIFICATION_FADE_IN).clamp(0.0, 1.0);
-        let remaining = NOTIFICATION_TTL.as_secs_f32() - elapsed;
-        let fade_out = (remaining / NOTIFICATION_FADE_OUT).clamp(0.0, 1.0);
-        Some((notification.text.clone(), (fade_in * fade_out).clamp(0.0, 1.0)))
+        Some((notification.text.clone(), notification_alpha(elapsed)))
     }
 
     /// Обложка: диск, который вращается, и кольцо вокруг него.
@@ -3744,6 +3741,21 @@ pub const NOTIFICATION_FADE_IN: f32 = 0.18;
 /// За какое время уведомление гаснет перед исчезновением, с.
 pub const NOTIFICATION_FADE_OUT: f32 = 0.4;
 
+/// Прозрачность уведомления в момент `elapsed` от его появления.
+///
+/// Появление и исчезание идут по кривой со скоростью, нулевой на концах:
+/// сообщение не выбивается и не пропадает рывком (владелец: «уведомления…
+/// появляются как и исчезают слишком резко»).
+pub fn notification_alpha(elapsed: f32) -> f32 {
+    if elapsed > NOTIFICATION_TTL.as_secs_f32() {
+        return 0.0;
+    }
+    let fade_in = panel_ease(elapsed, NOTIFICATION_FADE_IN);
+    let remaining = NOTIFICATION_TTL.as_secs_f32() - elapsed;
+    let fade_out = panel_ease(remaining, NOTIFICATION_FADE_OUT);
+    (fade_in * fade_out).clamp(0.0, 1.0)
+}
+
 /// Painter, обрезанный по зоне строки.
 ///
 /// Обрезка пересекается с видимой областью списка: строка, уехавшая вверх
@@ -4308,13 +4320,7 @@ mod tests {
             text: "повтор альбома".to_string(),
             at: Instant::now(),
         };
-        let alpha = |elapsed: Duration| -> f32 {
-            let seconds = elapsed.as_secs_f32();
-            let fade_in = (seconds / NOTIFICATION_FADE_IN).clamp(0.0, 1.0);
-            let remaining = NOTIFICATION_TTL.as_secs_f32() - seconds;
-            let fade_out = (remaining / NOTIFICATION_FADE_OUT).clamp(0.0, 1.0);
-            (fade_in * fade_out).clamp(0.0, 1.0)
-        };
+        let alpha = |elapsed: Duration| -> f32 { notification_alpha(elapsed.as_secs_f32()) };
         assert_eq!(alpha(Duration::ZERO), 0.0, "уведомление не должно появляться рывком");
         let middle = alpha(Duration::from_millis(500));
         assert!(middle > 0.9, "уведомление должно быть видно целиком: {middle}");
