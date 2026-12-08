@@ -79,6 +79,27 @@ pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Ширина полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 
+/// Ширина развёрнутой панели библиотеки, px.
+pub const LIBRARY_WIDTH: f32 = 280.0;
+
+/// За какое время панель библиотеки едет к своей ширине, с.
+///
+/// Сворачивание без анимации выглядит обрывом (владелец: «щас резко
+/// выглядит сворачивании и разворачивании пункта с альбомами»).
+pub const LIBRARY_WIDTH_TAU: f32 = 0.09;
+
+/// За какое время открывается меню скорости, с.
+pub const SPEED_MENU_TAU: f32 = 0.07;
+
+/// Плавное приближение значения к цели.
+///
+/// Значение едет по времени, а не по кадрам: скорость перехода не зависит
+/// от того, как часто рисуется окно.
+pub fn approach(current: f32, target: f32, dt: f32, tau: f32) -> f32 {
+    let tau = tau.max(0.001);
+    current + (target - current) * (1.0 - (-dt / tau).exp())
+}
+
 /// Высота полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 
@@ -432,6 +453,12 @@ pub struct SatoriaApp {
     library_view: LibraryView,
     /// Панель библиотеки свёрнута: освобождается место для содержимого.
     library_collapsed: bool,
+    /// Ширина панели библиотеки сейчас: едет к своей ширине плавно.
+    library_width: f32,
+    /// Открыто ли меню скорости.
+    speed_menu_open: bool,
+    /// Насколько открыто меню скорости: 0 — закрыто, 1 — открыто.
+    speed_menu_progress: f32,
     /// Альбомы после текущего: по порядку панели.
     ///
     /// Когда треки альбома кончились, воспроизведение продолжается следующим
@@ -510,6 +537,13 @@ impl SatoriaApp {
             queue: Queue::new(),
             library_view: LibraryView::Albums,
             library_collapsed: settings.library_collapsed,
+            library_width: if settings.library_collapsed {
+                LIBRARY_TOGGLE_WIDTH
+            } else {
+                LIBRARY_WIDTH
+            },
+            speed_menu_open: false,
+            speed_menu_progress: 0.0,
             album_chain: Vec::new(),
             end_handled: false,
             search: String::new(),
@@ -738,46 +772,36 @@ impl SatoriaApp {
 
     /// Компоновка широкого окна: библиотека, обложка, информация.
     fn draw_wide(&mut self, ui: &mut Ui, area: Rect, metrics: &LayoutMetrics) {
-        // Свёрнутая панель освобождает место: остаётся только полоса с кнопкой.
-        let library_visible = !self.library.is_empty() && !self.library_collapsed;
-        let library_width = if self.library.is_empty() {
-            0.0
-        } else if library_visible {
-            280.0
-        } else {
-            LIBRARY_TOGGLE_WIDTH
-        };
+        // Ширина панели едет плавно: сворачивание без анимации выглядит
+        // обрывом (владелец: «щас резко выглядит сворачивании и
+        // разворачивании пункта с альбомами»).
+        let library_width = self.library_width;
         let content_x = area.min.x + library_width;
         let content = Rect::from_min_size(
             Pos2::new(content_x, area.min.y),
             Vec2::new((area.width() - library_width).max(220.0), area.height()),
         );
-        if library_visible {
-            let panel_rect = Rect::from_min_size(
-                area.min,
-                Vec2::new(library_width - metrics.spacing, area.height()),
-            );
-            let mut panel_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(panel_rect)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            self.draw_library_panel(&mut panel_ui, panel_rect);
+        if !self.library.is_empty() {
+            let panel_width = (library_width - metrics.spacing).max(0.0);
+            // Панель рисуется, пока не схлопнулась: анимация не обрывается на
+            // середине.
+            if panel_width > 24.0 {
+                let panel_rect = Rect::from_min_size(area.min, Vec2::new(panel_width, area.height()));
+                let mut panel_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(panel_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                self.draw_library_panel(&mut panel_ui, panel_rect);
+            }
             // Кнопка сворачивания — в промежутке между панелью и содержимым,
             // у края панели. Внутри панели она попадала бы на полосу прокрутки.
             let toggle_rect = library_toggle_rect(
-                panel_rect.right(),
+                area.min.x + library_width - metrics.spacing,
                 metrics.spacing,
                 area.center().y,
             );
-            self.draw_library_toggle(ui, toggle_rect, false);
-        } else if !self.library.is_empty() {
-            // Свёрнуто: остаётся кнопка, которая развернёт панель.
-            let toggle_rect = Rect::from_center_size(
-                Pos2::new(area.min.x + LIBRARY_TOGGLE_WIDTH * 0.5, area.center().y),
-                Vec2::new(LIBRARY_TOGGLE_WIDTH, LIBRARY_TOGGLE_HEIGHT),
-            );
-            self.draw_library_toggle(ui, toggle_rect, true);
+            self.draw_library_toggle(ui, toggle_rect, self.library_collapsed);
         }
         let cover_size = metrics.cover_size.min((content.width() * 0.42).max(180.0));
         let info_width = (content.width() - cover_size - metrics.spacing * 2.0).max(200.0);
@@ -2127,7 +2151,7 @@ impl SatoriaApp {
             Vec2::new(rect.width(), 26.0),
         );
         let slider_width = if metrics.show_speed_control { 160.0 } else { 240.0 };
-        let speed_width = if metrics.show_speed_control { 150.0 } else { 0.0 };
+        let speed_width = if metrics.show_speed_control { 112.0 } else { 0.0 };
         let group_width = 24.0 + 10.0 + slider_width
             + if metrics.show_speed_control { 18.0 + speed_width } else { 0.0 };
         let group_x = volume_row.center().x - group_width * 0.5;
@@ -2176,19 +2200,131 @@ impl SatoriaApp {
                         .max_rect(speed_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                egui::ComboBox::from_id_salt("speed")
-                    .selected_text(format!("скорость {:.2}×", speed))
-                    .width(speed_width)
-                    .show_ui(&mut row_ui, |ui| {
-                        for option in SPEED_OPTIONS {
-                            if ui
-                                .selectable_value(&mut speed, option, format!("{option:.2}×"))
-                                .clicked()
-                            {
-                                changed = true;
+                // Скорость: плоский элемент без рамки. Рамка стандартного
+                // списка выбивалась из интерфейса (владелец: «пункт со
+                // скоростью трека сделай чуть менее заметным»).
+                let response = row_ui.interact(
+                    speed_rect,
+                    row_ui.scope_id().with("speed"),
+                    Sense::click(),
+                );
+                if response.clicked() {
+                    self.speed_menu_open = !self.speed_menu_open;
+                }
+                if response.clicked_elsewhere() {
+                    self.speed_menu_open = false;
+                }
+                let palette = self.palette;
+                let text = format!("скорость {:.2}×", speed);
+                let font = FontId { size: 12.0, family: FontFamily::Proportional };
+                let color = if response.hovered() {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                };
+                let font = FontId { size: 12.0, family: FontFamily::Proportional };
+                let galley = row_ui
+                    .painter()
+                    .layout(text, font.clone(), color, f32::INFINITY);
+                let text_x = speed_rect.left() + 2.0;
+                let text_y = speed_rect.center().y - galley.size().y * 0.5;
+                row_ui
+                    .painter()
+                    .galley(Pos2::new(text_x, text_y), galley.clone(), color);
+                // Маленький шеврон вниз — меню открывается вниз.
+                let tip = Pos2::new(speed_rect.left() + 2.0 + galley.size().x + 8.0, speed_rect.center().y);
+                row_ui.painter().line_segment(
+                    [
+                        Pos2::new(tip.x - 3.5, tip.y - 1.5),
+                        Pos2::new(tip.x, tip.y + 1.5),
+                    ],
+                    Stroke::new(1.2, color),
+                );
+                row_ui.painter().line_segment(
+                    [
+                        Pos2::new(tip.x, tip.y + 1.5),
+                        Pos2::new(tip.x + 3.5, tip.y - 1.5),
+                    ],
+                    Stroke::new(1.2, color),
+                );
+                // Меню: своё окно с анимацией высоты и прозрачности.
+                let progress = self.speed_menu_progress;
+                if progress > 0.01 {
+                    egui::Popup::from_response(&response)
+                        .open(true)
+                        .align(egui::RectAlign::TOP_START)
+                        .gap(4.0)
+                        .frame(egui::Frame::NONE)
+                        .show(|menu| {
+                            let rows = SPEED_OPTIONS.len() as f32;
+                            let height = rows * 22.0 * progress;
+                            let rect = Rect::from_min_size(
+                                speed_rect.left_bottom() + Vec2::new(0.0, 4.0),
+                                Vec2::new(speed_width, height),
+                            );
+                            menu.painter().rect_filled(
+                                rect.expand(6.0),
+                                render::corner(8.0),
+                                Color32::from_rgba_unmultiplied(
+                                    palette.surface_alt.r(),
+                                    palette.surface_alt.g(),
+                                    palette.surface_alt.b(),
+                                    (progress * 255.0) as u8,
+                                ),
+                            );
+                            for (index, option) in SPEED_OPTIONS.iter().enumerate() {
+                                let item = Rect::from_min_size(
+                                    Pos2::new(rect.left(), rect.top() + 22.0 * index as f32),
+                                    Vec2::new(rect.width(), 22.0),
+                                );
+                                let item_response = menu.interact(
+                                    item,
+                                    menu.scope_id().with(("speed-item", index)),
+                                    Sense::click(),
+                                );
+                                let item_color = if *option == speed {
+                                    palette.accent
+                                } else if item_response.hovered() {
+                                    palette.text
+                                } else {
+                                    palette.text_muted
+                                };
+                                if item_response.hovered() {
+                                    menu.painter().rect_filled(
+                                        item,
+                                        render::corner(6.0),
+                                        Color32::from_rgba_unmultiplied(
+                                            palette.surface.r(),
+                                            palette.surface.g(),
+                                            palette.surface.b(),
+                                            (progress * 255.0) as u8,
+                                        ),
+                                    );
+                                }
+                                let galley = menu.painter().layout(
+                                    format!("{option:.2}×"),
+                                    font.clone(),
+                                    item_color,
+                                    f32::INFINITY,
+                                );
+                                menu.painter().galley(
+                                    item.left_center() + Vec2::new(8.0, -galley.size().y * 0.5),
+                                    galley,
+                                    Color32::from_rgba_unmultiplied(
+                                        item_color.r(),
+                                        item_color.g(),
+                                        item_color.b(),
+                                        (progress * 255.0) as u8,
+                                    ),
+                                );
+                                if item_response.clicked() {
+                                    speed = *option;
+                                    changed = true;
+                                    self.speed_menu_open = false;
+                                }
                             }
-                        }
-                    });
+                        });
+                }
             }
             if changed {
                 self.engine.set_speed(speed);
@@ -2620,6 +2756,18 @@ impl eframe::App for SatoriaApp {
             .as_secs_f32()
             .clamp(0.0, motion::MAX_FRAME_STEP);
         self.last_frame = now;
+        // Анимируемые величины едут к своей цели по времени: сворачивание
+        // панели и открытие меню скорости идут плавно, а не скачком.
+        let library_target = if self.library.is_empty() {
+            0.0
+        } else if self.library_collapsed {
+            LIBRARY_TOGGLE_WIDTH
+        } else {
+            LIBRARY_WIDTH
+        };
+        self.library_width = approach(self.library_width, library_target, dt, LIBRARY_WIDTH_TAU);
+        let menu_target = if self.speed_menu_open { 1.0 } else { 0.0 };
+        self.speed_menu_progress = approach(self.speed_menu_progress, menu_target, dt, SPEED_MENU_TAU);
         // Темп меняет только скорость анимации, и меняется плавно: иначе
         // смена оценки темпа дёргала бы картинку. При уменьшенной анимации
         // часы стоят: картинка замирает целиком.
@@ -3177,6 +3325,66 @@ mod tests {
         let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
         let clipped = row_painter(&painter, inside);
         assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn the_panel_folds_smoothly() {
+        // Ширина панели едет к своей цели, а не меняется скачком: резкое
+        // сворачивание выглядит обрывом (владелец: «щас резко выглядит
+        // сворачивании и разворачивании пункта с альбомами»).
+        let mut width = LIBRARY_WIDTH;
+        let mut steps = Vec::new();
+        for _ in 0..10 {
+            width = approach(width, LIBRARY_TOGGLE_WIDTH, 1.0 / 30.0, LIBRARY_WIDTH_TAU);
+            steps.push(width);
+        }
+        assert!(
+            steps[0] > LIBRARY_TOGGLE_WIDTH,
+            "панель не должна схлопнуться сразу: {}",
+            steps[0]
+        );
+        assert!(
+            steps[0] < LIBRARY_WIDTH,
+            "панель не должна развернуться мгновенно"
+        );
+        for window in steps.windows(2) {
+            assert!(window[1] < window[0], "ширина должна убывать плавно");
+            assert!(
+                window[0] - window[1] < 60.0,
+                "слишком резкий скачок ширины: {window:?}"
+            );
+        }
+        // За полсекунды панель почти сложилась.
+        let mut width = LIBRARY_WIDTH;
+        for _ in 0..15 {
+            width = approach(width, LIBRARY_TOGGLE_WIDTH, 1.0 / 30.0, LIBRARY_WIDTH_TAU);
+        }
+        assert!(
+            width < LIBRARY_TOGGLE_WIDTH + 12.0,
+            "панель должна сложиться: {width}"
+        );
+    }
+
+    #[test]
+    fn the_speed_menu_opens_smoothly() {
+        // Меню скорости открывается и закрывается плавно: высота и
+        // прозрачность идут по времени, а не меняются скачком.
+        let mut progress = 0.0;
+        for _ in 0..8 {
+            progress = approach(progress, 1.0, 1.0 / 30.0, SPEED_MENU_TAU);
+        }
+        assert!(
+            progress > 0.0 && progress < 1.0,
+            "меню не должно открываться скачком: {progress}"
+        );
+        let mut progress = 1.0;
+        for _ in 0..8 {
+            progress = approach(progress, 0.0, 1.0 / 30.0, SPEED_MENU_TAU);
+        }
+        assert!(
+            progress > 0.0 && progress < 1.0,
+            "меню не должно закрываться скачком: {progress}"
+        );
     }
 
     #[test]
