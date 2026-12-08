@@ -79,6 +79,21 @@ pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Ширина полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 
+/// Высота полосы с кнопкой сворачивания панели библиотеки, px.
+pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
+
+/// Прямоугольник кнопки сворачивания: в промежутке между панелью и колонкой.
+///
+/// Кнопка не должна наезжать на панель: там полоса прокрутки, и клик уходит
+/// в неё (владелец: «по-прежнему нету функции сворачивания слева»).
+pub fn library_toggle_rect(panel_right: f32, spacing: f32, center_y: f32) -> Rect {
+    let width = LIBRARY_TOGGLE_WIDTH.min(spacing);
+    Rect::from_center_size(
+        Pos2::new(panel_right + spacing * 0.5, center_y),
+        Vec2::new(width, LIBRARY_TOGGLE_HEIGHT),
+    )
+}
+
 /// Спокойный множитель скорости, когда темп определить не удалось.
 ///
 /// Трек без явного темпа (эмбиент) должен выглядеть спокойно: фон движется
@@ -111,6 +126,31 @@ pub fn disc_rotation(phase: f32) -> f32 {
 /// Угол вращения кольца: по часовой стрелке.
 pub fn ring_rotation(phase: f32) -> f32 {
     phase * RING_SPIN
+}
+
+/// Что делает кнопка «вперёд».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextAction {
+    /// Включить трек из очереди альбома.
+    Track(String),
+    /// Перейти к следующему альбому по порядку панели.
+    Album,
+    /// Переключать нечего: это последний трек последнего альбома.
+    Stop,
+}
+
+/// Правило кнопки «вперёд»: следующий трек альбома или следующий альбом.
+///
+/// Очередь меняется на месте: взятый трек уже из неё. Правило одно и для
+/// кнопки, и для автоперехода в конце альбома — внутри альбома следующий трек,
+/// на последнем треке следующий альбом (владелец: «почему я сам не могу по
+/// нажатию на кнопку следующий трек переключиться?»).
+pub fn next_action(queue: &mut Queue, album_chain: &[String]) -> NextAction {
+    match queue.advance() {
+        Some(key) => NextAction::Track(key),
+        None if !album_chain.is_empty() => NextAction::Album,
+        None => NextAction::Stop,
+    }
 }
 
 /// Множитель скорости визуала по темпу и энергии музыки.
@@ -593,21 +633,17 @@ impl SatoriaApp {
             self.draw_library_panel(&mut panel_ui, panel_rect);
             // Кнопка сворачивания — в промежутке между панелью и содержимым,
             // у края панели. Внутри панели она попадала бы на полосу прокрутки.
-            let toggle_size = 18.0;
-            let gap = (metrics.spacing - toggle_size).max(0.0) * 0.5;
-            let toggle_rect = Rect::from_min_size(
-                Pos2::new(
-                    panel_rect.right() + gap,
-                    area.center().y - toggle_size * 0.5,
-                ),
-                Vec2::splat(toggle_size),
+            let toggle_rect = library_toggle_rect(
+                panel_rect.right(),
+                metrics.spacing,
+                area.center().y,
             );
             self.draw_library_toggle(ui, toggle_rect, false);
         } else if !self.library.is_empty() {
             // Свёрнуто: остаётся кнопка, которая развернёт панель.
-            let toggle_rect = Rect::from_min_size(
-                Pos2::new(area.min.x + 4.0, area.center().y - 9.0),
-                Vec2::splat(18.0),
+            let toggle_rect = Rect::from_center_size(
+                Pos2::new(area.min.x + LIBRARY_TOGGLE_WIDTH * 0.5, area.center().y),
+                Vec2::new(LIBRARY_TOGGLE_WIDTH, LIBRARY_TOGGLE_HEIGHT),
             );
             self.draw_library_toggle(ui, toggle_rect, true);
         }
@@ -630,30 +666,50 @@ impl SatoriaApp {
         self.draw_info_column(ui, info_rect, metrics);
     }
 
-    /// Кнопка сворачивания панели библиотеки: шеврон у края панели.
+    /// Кнопка сворачивания панели библиотеки: полоса с рамкой и шевроном.
     ///
-    /// Свёрнутое состояние запоминается вместе с остальными настройками, так
-    /// что панель остаётся свёрнутой и после перезапуска.
+    /// Раньше это был тусклый шеврон 18 px в промежутке между панелью и
+    /// колонкой, и владелец его не находил («по-прежнему нету функции
+    /// сворачивания слева»). Теперь это полоса с фоном, рамкой, ярким
+    /// шевроном и подсказкой — её видно без наведения.
     fn draw_library_toggle(&mut self, ui: &mut Ui, rect: Rect, collapsed: bool) {
         let palette = self.palette;
-        let response = ui.interact(
+        let response = ui
+            .interact(
+                rect,
+                ui.scope_id().with("library-toggle"),
+                Sense::click(),
+            )
+            .on_hover_text(if collapsed {
+                "Развернуть панель библиотеки"
+            } else {
+                "Свернуть панель библиотеки"
+            });
+        let painter = ui.painter();
+        let hovered = response.hovered();
+        painter.rect_filled(
             rect,
-            ui.scope_id().with("library-toggle"),
-            Sense::click(),
+            render::corner(9.0),
+            if hovered {
+                palette.surface
+            } else {
+                palette.surface_alt
+            },
         );
-        let color = if response.hovered() {
-            palette.text
-        } else {
-            palette.text_muted
-        };
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, render::corner(6.0), palette.surface_alt);
-        }
+        painter.rect_stroke(
+            rect,
+            render::corner(9.0),
+            egui::Stroke::new(
+                1.0,
+                if hovered { palette.accent } else { palette.border },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let color = if hovered { palette.accent } else { palette.text };
         self.icons.draw(
-            ui.painter(),
+            painter,
             rect.center(),
-            11.0,
+            16.0,
             if collapsed { Icon::Next } else { Icon::Previous },
             color,
         );
@@ -1316,13 +1372,27 @@ impl SatoriaApp {
         self.start_track(&track);
     }
 
+    /// Кнопка «вперёд»: следующий трек альбома или следующий альбом.
+    ///
+    /// Внутри альбома переключение треков остаётся в очереди альбома, а на
+    /// последнем треке кнопка переходит к следующему альбому — тем же
+    /// правилом и в том же порядке, что и автопереход в конце альбома
+    /// (владелец: «почему я сам не могу по нажатию на кнопку следующий трек
+    /// переключиться?»).
+    fn next_track(&mut self) {
+        match next_action(&mut self.queue, &self.album_chain) {
+            NextAction::Track(key) => self.play_track_by_key(&key),
+            NextAction::Album => self.advance_to_next_album(),
+            NextAction::Stop => {}
+        }
+    }
+
     /// Переход к следующему альбому: кончился альбом — играет следующий.
     ///
     /// Переключение треков внутри альбома остаётся в очереди альбома, а
     /// переход между альбомами — отдельным шагом. Если следующего альбома
     /// нет, воспроизведение останавливается.
-    fn advance_to_next_album(&mut self) {
-        let Some(album) = self.album_chain.first().cloned() else {
+    fn advance_to_next_album(&mut self) {        let Some(album) = self.album_chain.first().cloned() else {
             self.engine.mark_ended();
             return;
         };
@@ -1806,9 +1876,7 @@ impl SatoriaApp {
         )
         .clicked()
         {
-            if let Some(key) = self.queue.advance() {
-                self.play_track_by_key(&key);
-            }
+            self.next_track();
         }
         if icon_at(
             ui,
@@ -2930,6 +2998,49 @@ mod tests {
         // Диск помещается в кадр и не наезжает на кольцо.
         assert!(COVER_DISC_RATIO < 1.0);
         assert!(COVER_HOLE_RATIO > 0.0 && COVER_HOLE_RATIO < 0.3);
+    }
+
+    #[test]
+    fn next_track_button_crosses_to_the_next_album() {
+        let mut queue = Queue::new();
+        queue.set_tracks(vec!["/music/a.mp3".to_string(), "/music/b.mp3".to_string()]);
+        let chain = vec!["/album/next".to_string()];
+        // Внутри альбома кнопка переключает трек очереди.
+        assert_eq!(
+            next_action(&mut queue, &chain),
+            NextAction::Track("/music/b.mp3".to_string())
+        );
+        // На последнем треке альбома — переход к следующему альбому.
+        assert_eq!(next_action(&mut queue, &chain), NextAction::Album);
+        // Без следующего альбома переключать нечего.
+        assert_eq!(next_action(&mut queue, &[]), NextAction::Stop);
+    }
+
+    #[test]
+    fn library_toggle_is_noticeable() {
+        // Кнопка должна быть заметной: широкая полоса с рамкой, а не тусклый
+        // шеврон (владелец: «по-прежнему нету функции сворачивания слева»).
+        assert!(
+            LIBRARY_TOGGLE_WIDTH >= 24.0,
+            "полоса слишком узкая: {LIBRARY_TOGGLE_WIDTH}"
+        );
+        assert!(
+            LIBRARY_TOGGLE_HEIGHT >= 40.0,
+            "кнопка слишком низкая: {LIBRARY_TOGGLE_HEIGHT}"
+        );
+        // Кнопка стоит в промежутке между панелью и колонкой и не наезжает на
+        // панель: иначе клик уходит в полосу прокрутки панели.
+        for spacing in [12.0f32, 18.0, 28.0] {
+            let rect = library_toggle_rect(100.0, spacing, 200.0);
+            assert!(
+                rect.left() >= 100.0,
+                "кнопка наехала на панель: {rect:?}"
+            );
+            assert!(
+                rect.right() <= 100.0 + spacing + 0.01,
+                "кнопка наехала на колонку: {rect:?}"
+            );
+        }
     }
 
     #[test]
