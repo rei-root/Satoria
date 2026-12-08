@@ -1,0 +1,26 @@
+# Слой integration задачи 010-satoria-polish-4.
+- id: T010_int_disc
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish4.py
+  fn: test_the_disc_has_a_vinyl_ring_around_the_cover
+- id: T010_int_panel
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_polish4.py
+  fn: test_the_library_panel_fades
+- id: T010_int_menu
+  layer: integration
+  covers: [R3, AC3]
+  file: tests/integration/test_owner_polish4.py
+  fn: test_the_speed_menu_rule_is_in_the_source
+- id: T010_int_two_waves
+  layer: integration
+  covers: [R4, R5, AC4, AC5]
+  file: tests/integration/test_owner_polish4.py
+  fn: test_the_visualizer_has_two_waves
+- id: T010_int_alive
+  layer: integration
+  covers: [R6, AC6]
+  file: tests/integration/test_owner_polish4.py
+  fn: test_the_player_still_answers

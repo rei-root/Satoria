@@ -1,0 +1,31 @@
+# Слой unit задачи 010-satoria-polish-4.
+- id: T010_unit_cover_in_disc
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish4.py
+  fn: test_the_cover_fits_inside_the_disc
+- id: T010_unit_panel_fade
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish4.py
+  fn: test_the_panel_content_fades_out_with_it
+- id: T010_unit_speed_menu
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_polish4.py
+  fn: test_the_speed_menu_hides_at_once
+- id: T010_unit_viz_fade
+  layer: unit
+  covers: [R4, AC4]
+  file: tests/unit/test_polish4.py
+  fn: test_the_visualizer_fades_out_instead_of_freezing
+- id: T010_unit_new_track
+  layer: unit
+  covers: [R4, AC4]
+  file: tests/unit/test_polish4.py
+  fn: test_a_new_track_replaces_the_waveform_at_once
+- id: T010_unit_two_waves
+  layer: unit
+  covers: [R5, AC5]
+  file: tests/unit/test_polish4.py
+  fn: test_the_waveform_has_two_waves
