@@ -169,6 +169,51 @@ pub enum NextAction {
     Stop,
 }
 
+/// Что делает кнопка «назад».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviousAction {
+    /// Включить трек из очереди альбома.
+    Track(String),
+    /// Перейти к предыдущему альбому по порядку панели.
+    Album(String),
+    /// Переключать нечего: это первый трек первого альбома.
+    Stop,
+}
+
+/// Правило кнопки «назад»: предыдущий трек альбома или предыдущий альбом.
+///
+/// Зеркало правила «вперёд»: внутри альбома — предыдущий трек, на первом
+/// треке — предыдущий альбом по порядку панели (владелец: «запустить
+/// следующий трек я могу, даже если он из другого альбома, но обратно не
+/// могу, а должен»).
+///
+/// Очередь меняется на месте: взятый трек уже из неё.
+pub fn previous_action(queue: &mut Queue, album_chain_back: &[String]) -> PreviousAction {
+    match queue.retreat() {
+        Some(key) => PreviousAction::Track(key),
+        None if !album_chain_back.is_empty() => {
+            PreviousAction::Album(album_chain_back[0].clone())
+        }
+        None => PreviousAction::Stop,
+    }
+}
+
+/// Альбомы перед указанным — по порядку панели, ближайший первым.
+///
+/// Зеркало [`albums_after`]: так кнопка «назад» ведёт в тот же порядок,
+/// что и кнопка «вперёд».
+pub fn albums_before(albums: &[String], current: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    for name in albums {
+        if name == current {
+            break;
+        }
+        result.push(name.clone());
+    }
+    result.reverse();
+    result
+}
+
 /// Правило кнопки «вперёд»: следующий трек альбома или следующий альбом.
 ///
 /// Очередь меняется на месте: взятый трек уже из неё. Правило одно и для
@@ -464,6 +509,10 @@ pub struct SatoriaApp {
     /// Когда треки альбома кончились, воспроизведение продолжается следующим
     /// альбомом, а не останавливается.
     album_chain: Vec<String>,
+    /// Альбомы перед текущим: по порядку панели, ближайший первым.
+    ///
+    /// Кнопка «назад» с первого трека альбома ведёт в предыдущий альбом.
+    album_chain_back: Vec<String>,
     /// Конец трека уже обработан: повторно переходить нельзя.
     end_handled: bool,
     /// Поисковый запрос.
@@ -545,6 +594,7 @@ impl SatoriaApp {
             speed_menu_open: false,
             speed_menu_progress: 0.0,
             album_chain: Vec::new(),
+            album_chain_back: Vec::new(),
             end_handled: false,
             search: String::new(),
             expanded_album: None,
@@ -1037,7 +1087,12 @@ impl SatoriaApp {
         albums_after(&self.visible_album_names(), album)
     }
 
-    /// Содержимое раскрытого альбома: треки по номеру и кнопка «назад».
+    /// Альбомы перед указанным — по порядку панели, ближайший первым.
+    fn albums_before(&self, album: &str) -> Vec<String> {
+        albums_before(&self.visible_album_names(), album)
+    }
+
+    /// Содержимое развёрнутого альбома: треки по номеру и кнопка «назад».
     fn draw_album_tracks(&mut self, ui: &mut Ui, name: &str) {
         let palette = self.palette;
         let tracks: Vec<Track> = self
@@ -1534,8 +1589,11 @@ impl SatoriaApp {
             self.queue.set_position(index);
         }
         // Запоминаем, какие альбомы идут дальше: когда треки альбома
-        // кончатся, воспроизведение продолжится следующим альбомом.
+        // кончились, воспроизведение продолжится следующим альбомом.
         self.album_chain = self.albums_after(&album);
+        // И какие были раньше: кнопка «назад» с первого трека ведёт в
+        // предыдущий альбом.
+        self.album_chain_back = self.albums_before(&album);
         self.start_track(&track);
     }
 
@@ -1551,6 +1609,31 @@ impl SatoriaApp {
             NextAction::Track(key) => self.play_track_by_key(&key),
             NextAction::Album => self.advance_to_next_album(),
             NextAction::Stop => {}
+        }
+    }
+
+    /// Кнопка «назад»: предыдущий трек альбома или предыдущий альбом.
+    ///
+    /// Зеркало кнопки «вперёд»: внутри альбома переключение треков остаётся
+    /// в очереди альбома, а на первом треке кнопка переходит к предыдущему
+    /// альбому по порядку панели.
+    fn previous_track(&mut self) {
+        let action = previous_action(&mut self.queue, &self.album_chain_back);
+        match action {
+            PreviousAction::Track(key) => self.play_track_by_key(&key),
+            PreviousAction::Album(album) => {
+                // Предыдущий альбом: его последний трек — тот, что перед
+                // первым треком текущего.
+                let last = self
+                    .library
+                    .albums
+                    .get(&album)
+                    .and_then(|album| album.tracks.last().cloned());
+                if let Some(track) = last {
+                    self.play_track_by_key(&track.key());
+                }
+            }
+            PreviousAction::Stop => {}
         }
     }
 
@@ -2088,9 +2171,7 @@ impl SatoriaApp {
         )
         .clicked()
         {
-            if let Some(key) = self.queue.retreat() {
-                self.play_track_by_key(&key);
-            }
+            self.previous_track();
         }
         if play_at(
             ui,
@@ -3325,6 +3406,35 @@ mod tests {
         let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
         let clipped = row_painter(&painter, inside);
         assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn the_previous_button_crosses_to_the_previous_album() {
+        // Внутри альбома кнопка «назад» переключает трек.
+        let mut queue = Queue::new();
+        queue.set_tracks(vec!["/music/a.mp3".to_string(), "/music/b.mp3".to_string()]);
+        let chain = vec!["/album/prev".to_string()];
+        queue.advance();
+        assert_eq!(
+            previous_action(&mut queue, &chain),
+            PreviousAction::Track("/music/a.mp3".to_string())
+        );
+        // На первом треке альбома — переход к предыдущему альбому.
+        assert_eq!(
+            previous_action(&mut queue, &chain),
+            PreviousAction::Album("/album/prev".to_string())
+        );
+        // Без предыдущего альбома переключать нечего.
+        assert_eq!(previous_action(&mut queue, &[]), PreviousAction::Stop);
+    }
+
+    #[test]
+    fn albums_before_are_nearest_first() {
+        // Обратная цепочка альбомов — зеркало прямой: ближайший первым.
+        let albums = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(albums_before(&albums, "c"), vec!["b".to_string(), "a".to_string()]);
+        assert_eq!(albums_before(&albums, "b"), vec!["a".to_string()]);
+        assert_eq!(albums_before(&albums, "a"), Vec::<String>::new());
     }
 
     #[test]
