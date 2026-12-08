@@ -571,6 +571,25 @@ pub fn library_opacity(width: f32) -> f32 {
     ((width - LIBRARY_TOGGLE_WIDTH) / (LIBRARY_WIDTH - LIBRARY_TOGGLE_WIDTH)).clamp(0.0, 1.0)
 }
 
+/// Содержимое панели библиотеки: свой Ui, обрезанный прямоугольником панели.
+///
+/// egui обрезает содержимое по clip_rect родителя, а не по max_rect дочернего
+/// Ui: сдвинутый список альбомов (он уезжает влево при открытии альбома)
+/// без такой обрезки рисуется поверх всего окна. Поэтому панель рисует
+/// содержимое в своём Ui, у которого clip_rect равен прямоугольнику панели
+/// (владелец: «название альбома и сами треки появляются за границами альбома
+/// и смещаются в нужное место, этого быть не должно, все должно быть в рамках
+/// этого окна»).
+pub fn panel_content_ui(ui: &mut Ui, panel: Rect) -> Ui {
+    let mut content = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(panel)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    content.shrink_clip_rect(panel);
+    content
+}
+
 /// Доля пути панели, пройденная за `elapsed` секунд от начала хода.
 ///
 /// Кривая сглаженного шага: скорость на обоих концах нулевая, поэтому ни
@@ -1330,6 +1349,13 @@ impl SatoriaApp {
         );
         let inner = rect.shrink(10.0);
 
+        // Содержимое панели живёт в своём прямоугольнике: список альбомов,
+        // уезжающий влево, и список треков, выезжающий справа, обрезаются
+        // панелью, а не выходят за её границы (владелец: «название альбома и
+        // сами треки появляются за границами альбома и смещаются в нужное
+        // место, этого быть не должно, все должно быть в рамках этого окна»).
+        let mut panel = panel_content_ui(ui, rect);
+
         // Содержимое рисуется приглушённой палитрой: панель уезжает вместе с
         // содержимым, а не остаётся в узкой полосе.
         self.palette = palette.faded(opacity);
@@ -1345,7 +1371,7 @@ impl SatoriaApp {
             // Поиск.
             let search_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 26.0));
             {
-                let mut column = ui.new_child(
+                let mut column = panel.new_child(
                     egui::UiBuilder::new()
                         .max_rect(search_rect)
                         .layout(Layout::left_to_right(Align::Center)),
@@ -1371,7 +1397,7 @@ impl SatoriaApp {
                 Vec2::new(inner.width(), 30.0),
             );
             {
-                let mut column = ui.new_child(
+                let mut column = panel.new_child(
                     egui::UiBuilder::new()
                         .max_rect(tabs_rect)
                         .layout(Layout::left_to_right(Align::Center)),
@@ -1417,7 +1443,7 @@ impl SatoriaApp {
             Pos2::new(inner.left(), content_top),
             Vec2::new(inner.width(), (inner.bottom() - content_top).max(40.0)),
         );
-        let mut column = ui.new_child(
+        let mut column = panel.new_child(
             egui::UiBuilder::new()
                 .max_rect(list_rect)
                 .layout(Layout::top_down(Align::Min)),
@@ -4275,6 +4301,42 @@ mod tests {
         assert_eq!(tracks, 0.0, "треки на месте");
         let (albums, tracks) = album_slide_offsets(0.5, width);
         assert!(albums < 0.0 && tracks > 0.0, "в промежуточном кадре видны обе половины");
+    }
+
+    #[test]
+    fn the_panel_clips_its_content() {
+        // Содержимое панели обрезано её прямоугольником: список альбомов,
+        // уезжающий влево при открытии альбома, не выходит за границы панели
+        // (владелец: «название альбома и сами треки появляются за границами
+        // альбома и смещаются в нужное место, этого быть не должно, все должно
+        // быть в рамках этого окна»).
+        let panel = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 400.0));
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let ctx = egui::Context::default();
+        let mut clips = (Rect::NOTHING, Rect::NOTHING);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                let mut panel_ui = panel_content_ui(ui, panel);
+                // Список, уехавший влево, — как альбомы при ходе.
+                let shifted = Rect::from_min_size(
+                    panel.min - Vec2::new(panel.width(), 0.0),
+                    panel.size(),
+                );
+                let list_ui = panel_ui.new_child(egui::UiBuilder::new().max_rect(shifted));
+                clips = (panel_ui.clip_rect(), list_ui.clip_rect());
+            },
+        );
+        // Тест без окна: текстуры никто не применяет, их и не оставляем.
+        output.textures_delta.clear();
+        assert_eq!(
+            clips.0, panel,
+            "содержимое панели обрезано её прямоугольником"
+        );
+        assert_eq!(clips.1, panel, "уехавший список обрезан панелью");
     }
 
     #[test]
