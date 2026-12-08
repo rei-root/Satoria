@@ -1,0 +1,77 @@
+task_id: 009-satoria-polish-3
+ts: '2026-12-08T12:20:51+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+  - id: AC5
+    verified: true
+  - id: AC6
+    verified: true
+  - id: AC7
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC6
+  - AC7
+  - R1
+  - R2
+  - R3
+  - R4
+  - R5
+  - R6
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T009_e2e_oracle
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_polish3.py::test_the_floor_takes_the_free_space
+  - tests/unit/test_polish3.py::test_spectrum_value_spreads_the_bass
+  - tests/unit/test_polish3.py::test_the_panel_folds_smoothly
+  - tests/unit/test_polish3.py::test_the_speed_menu_opens_smoothly
+  - tests/unit/test_polish3.py::test_the_previous_button_crosses_to_the_previous_album
+  - tests/unit/test_polish3.py::test_albums_before_are_nearest_first
+  - tests/unit/test_polish3.py::test_repeat_one_repeats_the_same_track
+  - tests/unit/test_polish3.py::test_repeat_all_starts_the_queue_over
+  - tests/unit/test_polish3.py::test_without_repeat_the_queue_ends
+  - tests/unit/test_polish3.py::test_repeat_album_is_named_by_what_it_repeats
+  - tests/unit/test_polish3.py::test_the_notification_fades_in_and_out
+  - tests/integration/test_owner_polish3.py::test_the_floor_band_is_in_the_source
+  - tests/integration/test_owner_polish3.py::test_the_panel_and_the_menu_are_animated
+  - tests/integration/test_owner_polish3.py::test_the_previous_album_rule_exists
+  - tests/integration/test_owner_polish3.py::test_the_repeat_is_named_and_used
+  - tests/integration/test_owner_polish3.py::test_the_notification_is_soft
+  - tests/integration/test_owner_polish3.py::test_the_player_still_answers
+  - tests/e2e/test_satoria_polish3.py::test_oracle_script_is_green
+  stdout_tail: '..................                                                       [100%]
+
+    18 passed in 334.39s (0:05:34)
+
+    '
+  passed: 18
+combined: accepted
