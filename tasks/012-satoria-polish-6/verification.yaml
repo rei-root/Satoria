@@ -1,0 +1,77 @@
+task_id: 012-satoria-polish-6
+ts: '2026-12-08T18:26:31+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+  - id: AC5
+    verified: true
+  - id: AC6
+    verified: true
+  - id: AC7
+    verified: true
+  - id: AC8
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC6
+  - AC7
+  - AC8
+  - R1
+  - R2
+  - R3
+  - R4
+  - R5
+  - R6
+  - R7
+  - R8
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T012_e2e_oracle
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_polish6.py::test_the_waves_are_two_solid_humps
+  - tests/unit/test_polish6.py::test_the_speed_menu_opens_without_delay
+  - tests/unit/test_polish6.py::test_the_disc_is_bigger
+  - tests/unit/test_polish6.py::test_the_accent_follows_every_track
+  - tests/unit/test_polish6.py::test_the_album_list_slides
+  - tests/integration/test_owner_polish6.py::test_the_waves_are_built_from_the_spectrum
+  - tests/integration/test_owner_polish6.py::test_the_speed_menu_has_no_delay
+  - tests/integration/test_owner_polish6.py::test_the_disc_is_bigger
+  - tests/integration/test_owner_polish6.py::test_the_accent_is_recomputed_per_track
+  - tests/integration/test_owner_polish6.py::test_the_settings_are_a_floating_window
+  - tests/integration/test_owner_polish6.py::test_the_album_slide_is_animated
+  - tests/integration/test_owner_polish6.py::test_the_viz_picker_has_name_icon_and_description
+  - tests/e2e/test_satoria_polish6.py::test_oracle_script_is_green
+  stdout_tail: '.............                                                            [100%]
+
+    13 passed in 613.18s (0:10:13)
+
+    '
+  passed: 13
+combined: accepted
