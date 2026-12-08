@@ -776,6 +776,24 @@ impl SatoriaApp {
         });
     }
 
+    /// Панель библиотеки едет к своей ширине: интерфейс в движении.
+    ///
+    /// Пока панель едет, качество не трогаем: перевёрстка панели делает
+    /// кадры дорогими, и без этого качество прыгало бы туда-обратно — панель
+    /// дёргалась вместе с фоном (владелец: «разворачивается и скрывается
+    /// иногда с рывками»).
+    fn library_is_moving(&self) -> bool {
+        if self.library.is_empty() {
+            return false;
+        }
+        let target = if self.library_collapsed {
+            LIBRARY_TOGGLE_WIDTH
+        } else {
+            LIBRARY_WIDTH
+        };
+        (self.library_width - target).abs() > 0.5
+    }
+
     /// Обновить качество по стоимости кадра.
     ///
     /// Меряется именно стоимость отрисовки, а не интервал между кадрами:
@@ -784,6 +802,13 @@ impl SatoriaApp {
     /// одну ступень: иначе частицы исчезают на глазах (владелец: «качество не
     /// должно меняться на глазах»).
     fn update_quality(&mut self, cost: f32) {
+        // Пока панель едет, качество не трогаем: перевёрстка панели делает
+        // кадры дорогими, и без этого качество прыгало бы — фон дёргался бы
+        // вместе с панелью (владелец: «разворачивается и скрывается иногда с
+        // рывками»).
+        if self.library_is_moving() {
+            return;
+        }
         self.frame_costs.push(cost);
         let next = self.frame_costs.quality(self.quality);
         if next != self.quality {
@@ -946,6 +971,10 @@ impl SatoriaApp {
     /// Панель библиотеки: поиск, вкладки-иконки, список блоков с границами.
     fn draw_library_panel(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = self.palette;
+        // Панель гаснет, пока сворачивается: обложки и названия не должны
+        // оставаться в узкой полосе (владелец: «при скрывании на небольшое
+        // время остается видно обложки и названия треков и альбомов»).
+        let opacity = self.library_opacity();
         let painter = ui.painter();
         painter.rect_filled(rect, render::corner(12.0), palette.surface);
         painter.rect_stroke(
@@ -955,6 +984,10 @@ impl SatoriaApp {
             egui::StrokeKind::Inside,
         );
         let inner = rect.shrink(10.0);
+
+        // Содержимое рисуется приглушённой палитрой: панель уезжает вместе с
+        // содержимым, а не остаётся в узкой полосе.
+        self.palette = palette.faded(opacity);
 
         // Поиск.
         let search_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 26.0));
@@ -1045,6 +1078,21 @@ impl SatoriaApp {
                 LibraryView::Playlists => self.draw_playlists(ui),
                 LibraryView::Queue => self.draw_queue(ui),
             });
+        // Палитра возвращается: остальной интерфейс не гаснет вместе с
+        // панелью.
+        self.palette = palette;
+    }
+
+    /// Насколько открыта панель библиотеки: 0 — свернута, 1 — развёрнута.
+    ///
+    /// По ширине: панель едет к своей ширине плавно, и содержимое гаснет
+    /// вместе с ней.
+    fn library_opacity(&self) -> f32 {
+        if self.library.is_empty() {
+            return 0.0;
+        }
+        ((self.library_width - LIBRARY_TOGGLE_WIDTH) / (LIBRARY_WIDTH - LIBRARY_TOGGLE_WIDTH))
+            .clamp(0.0, 1.0)
     }
 
     /// Список альбомов с треками.
@@ -1441,7 +1489,15 @@ impl SatoriaApp {
                 // сохраняются, лишнее не обрезается.
                 let source = render::texture_size(texture.resolution());
                 let frame = render::contain_rect(source, rect);
-                painter.image(texture.id(), frame, render::full_uv(), Color32::WHITE);
+                // Прозрачность миниатюры — вместе с панелью: при сворачивании
+                // обложки гаснут, а не остаются в узкой полосе.
+                let alpha = (self.library_opacity() * 255.0) as u8;
+                painter.image(
+                    texture.id(),
+                    frame,
+                    render::full_uv(),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+                );
             }
             None => {
                 // Заглушка-миниатюра: рисуется сама нота, без обрезки.

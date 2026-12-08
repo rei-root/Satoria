@@ -125,6 +125,35 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Палитра, приглушённая до заданной прозрачности.
+    ///
+    /// Панель библиотеки гаснет, когда её сворачивают: обложки и названия не
+    /// должны оставаться в узкой полосе (владелец: «при скрывании на
+    /// небольшое время остается видно обложки и названия треков и альбомов»).
+    pub fn faded(&self, opacity: f32) -> Self {
+        let opacity = opacity.clamp(0.0, 1.0);
+        let fade = |color: Color32| -> Color32 {
+            Color32::from_rgba_unmultiplied(
+                color.r(),
+                color.g(),
+                color.b(),
+                (color.a() as f32 * opacity) as u8,
+            )
+        };
+        Self {
+            background: fade(self.background),
+            surface: fade(self.surface),
+            surface_alt: fade(self.surface_alt),
+            border: fade(self.border),
+            track: fade(self.track),
+            accent: fade(self.accent),
+            accent_secondary: fade(self.accent_secondary),
+            text: fade(self.text),
+            text_muted: fade(self.text_muted),
+            shadow: fade(self.shadow),
+        }
+    }
+
     /// Палитра фиксированной темы.
     ///
     /// Фон и текст не зависят от темы: тема меняет акценты, фон остаётся
