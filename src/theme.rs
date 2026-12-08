@@ -29,6 +29,45 @@ pub const MIN_TEXT_CONTRAST: f32 = 4.5;
 /// Минимальный контраст графики (прогресс, контуры) к фону (WCAG 1.4.11).
 pub const MIN_GRAPHIC_CONTRAST: f32 = 3.0;
 
+/// Цвет по оттенку, насыщенности и светлоте.
+///
+/// Ручной выбор цвета в настройках: оттенок и светлота — два ползунка, а
+/// цвет из них собирается здесь.
+pub fn hsl_color(hue: f32, saturation: f32, lightness: f32) -> Color32 {
+    let hue = hue.rem_euclid(360.0);
+    let saturation = saturation.clamp(0.0, 1.0);
+    let lightness = lightness.clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let x = c * (1.0 - (((hue / 60.0) % 2.0) - 1.0).abs());
+    let m = lightness - c / 2.0;
+    let (r, g, b) = match (hue / 60.0) as u32 % 6 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Color32::from_rgb(
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8,
+    )
+}
+
+/// Готовые акцентные цвета: их можно выбрать в настройках.
+///
+/// Четыре цвета тем и два рядом с ними — тот же набор, что и у тем, только
+/// выбирается он напрямую, а не через тему.
+pub const PRESET_ACCENTS: [Color32; 6] = [
+    NEON_PINK,
+    CYBER_VIOLET,
+    Color32::from_rgb(0x4F, 0x9C, 0xFF),
+    Color32::from_rgb(0x2E, 0xE6, 0xD6),
+    Color32::from_rgb(0xFF, 0x5A, 0x5F),
+    Color32::from_rgb(0xFF, 0x9A, 0x5A),
+];
+
 /// Варианты фиксированных тем.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeKind {

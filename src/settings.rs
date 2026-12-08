@@ -15,17 +15,28 @@ pub enum AccentSource {
     Cover,
     /// Из фиксированной темы.
     Theme,
+    /// Готовый акцентный цвет из палитры.
+    Preset,
+    /// Цвет, выбранный вручную.
+    Manual,
 }
 
 impl AccentSource {
     /// Все варианты в порядке показа в настройках.
-    pub const ALL: [AccentSource; 2] = [AccentSource::Cover, AccentSource::Theme];
+    pub const ALL: [AccentSource; 4] = [
+        AccentSource::Cover,
+        AccentSource::Theme,
+        AccentSource::Preset,
+        AccentSource::Manual,
+    ];
 
-    /// Подпись в интерфейсе.
+    /// Подпись варианта в интерфейсе.
     pub fn label(self) -> &'static str {
         match self {
             AccentSource::Cover => "с обложки",
             AccentSource::Theme => "стандартная тема",
+            AccentSource::Preset => "готовый цвет",
+            AccentSource::Manual => "свой цвет",
         }
     }
 
@@ -34,6 +45,8 @@ impl AccentSource {
         match self {
             AccentSource::Cover => "Cover",
             AccentSource::Theme => "Theme",
+            AccentSource::Preset => "Preset",
+            AccentSource::Manual => "Manual",
         }
     }
 
@@ -58,8 +71,16 @@ pub struct Settings {
     pub speed: f32,
     /// Название темы.
     pub theme: String,
-    /// Откуда берётся акцент: с обложки или из темы.
+    /// Откуда берётся акцент: с обложки, из темы, готовый цвет или свой.
     pub accent_source: String,
+    /// Номер готового акцентного цвета в палитры.
+    pub accent_preset: usize,
+    /// Акцентный цвет, выбранный вручную: RGB.
+    pub accent_color: [u8; 3],
+    /// Оттенок выбранного вручную цвета, градусы.
+    pub accent_hue: f32,
+    /// Светлота выбранного вручную цвета, 0..1.
+    pub accent_light: f32,
     /// Режим визуализации.
     pub viz_mode: String,
     /// Уменьшить анимацию.
@@ -87,6 +108,10 @@ impl Default for Settings {
             speed: 1.0,
             theme: "Neon".to_string(),
             accent_source: AccentSource::Cover.name().to_string(),
+            accent_preset: 0,
+            accent_color: [0xF0, 0x4B, 0xD8],
+            accent_hue: 315.0,
+            accent_light: 0.62,
             viz_mode: "Waveform".to_string(),
             reduce_motion: false,
             tempo_reactive: true,
@@ -142,6 +167,10 @@ impl Settings {
             "speed": self.speed,
             "theme": self.theme,
             "accent_source": self.accent_source,
+            "accent_preset": self.accent_preset,
+            "accent_color": self.accent_color,
+            "accent_hue": self.accent_hue,
+            "accent_light": self.accent_light,
             "viz_mode": self.viz_mode,
             "reduce_motion": self.reduce_motion,
             "tempo_reactive": self.tempo_reactive,
@@ -179,6 +208,24 @@ impl Settings {
         }
         if let Some(value) = raw.get("accent_source").and_then(Value::as_str) {
             settings.accent_source = value.to_string();
+        }
+        if let Some(value) = raw.get("accent_preset").and_then(Value::as_u64) {
+            settings.accent_preset = value as usize;
+        }
+        if let Some(value) = raw.get("accent_hue").and_then(Value::as_f64) {
+            settings.accent_hue = value as f32;
+        }
+        if let Some(value) = raw.get("accent_light").and_then(Value::as_f64) {
+            settings.accent_light = value as f32;
+        }
+        if let Some(value) = raw.get("accent_color").and_then(Value::as_array) {
+            if value.len() == 3 {
+                let mut color = [0u8; 3];
+                for (index, slot) in color.iter_mut().enumerate() {
+                    *slot = value[index].as_u64().unwrap_or(0) as u8;
+                }
+                settings.accent_color = color;
+            }
         }
         if let Some(value) = raw.get("viz_mode").and_then(Value::as_str) {
             settings.viz_mode = value.to_string();
