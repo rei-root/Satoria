@@ -82,6 +82,15 @@ pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 /// Высота полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 
+/// Шаг полосы спектра под плеером, px.
+pub const FLOOR_BAR_STEP: f32 = 10.0;
+
+/// Высота отражения полосы под базовой линией, px.
+pub const FLOOR_REFLECTION: f32 = 28.0;
+
+/// Сколько отражений полосы рисуется под базовой линией.
+pub const FLOOR_REFLECTIONS: usize = 3;
+
 /// Прямоугольник кнопки сворачивания: в промежутке между панелью и колонкой.
 ///
 /// Кнопка не должна наезжать на панель: там полоса прокрутки, и клик уходит
@@ -255,6 +264,109 @@ impl QualityMeter {
             }
         }
     }
+}
+
+/// Вертикальная раскладка правой колонки.
+///
+/// Одни и те же числа нужны и колонке, и полосе под плеером: полоса должна
+/// занять ровно то место, которое осталось свободным, иначе она наедет на
+/// футер или на уведомления.
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnLayout {
+    /// Высота блока с информацией о треке.
+    pub info: f32,
+    /// Высота визуализации.
+    pub viz: f32,
+    /// Высота транспорта.
+    pub transport: f32,
+    /// Высота зоны уведомлений.
+    pub notification: f32,
+    /// Высота футера.
+    pub footer: f32,
+    /// Зазор между блоками.
+    pub gap: f32,
+}
+
+impl ColumnLayout {
+    /// Раскладка под высоту колонки.
+    pub fn new(height: f32, compact: bool) -> Self {
+        let info = if compact { 96.0 } else { 118.0 };
+        let transport = if compact { 118.0 } else { 132.0 };
+        let footer = 34.0;
+        // Своя зона под уведомления: она всегда на месте, поэтому сообщение
+        // не сдвигает соседние элементы.
+        let notification = 26.0;
+        let gap = 16.0;
+        // Визуализация занимает свободное место колонки: волна — заметный
+        // элемент композиции, а не тонкая полоска.
+        let viz = (height - info - transport - footer - notification - gap * 2.0)
+            .clamp(if compact { 84.0 } else { 104.0 }, if compact { 150.0 } else { 240.0 });
+        Self {
+            info,
+            viz,
+            transport,
+            notification,
+            footer,
+            gap,
+        }
+    }
+
+    /// Нижняя граница зоны уведомлений (от верхней границы колонки).
+    pub fn notification_bottom(&self) -> f32 {
+        self.info + self.gap + self.viz + self.gap + self.transport + self.gap + self.notification
+    }
+
+    /// Верхняя граница футера (от верхней границы колонки).
+    pub fn footer_top(&self, height: f32) -> f32 {
+        height - self.footer
+    }
+
+    /// Свободное место между уведомлениями и футером.
+    pub fn free(&self, height: f32) -> f32 {
+        (self.footer_top(height) - self.notification_bottom()).max(0.0)
+    }
+}
+
+/// Значение спектра для полосы под плеером.
+///
+/// Полос под полосами спектра больше, чем самих полос спектра, поэтому
+/// значение интерполируется между соседними: столбики идут ровно, без
+/// ступенек. Раскладка по частоте логарифмическая — низкие частоты, которые
+/// тянут всю энергию, не занимают половину ширины (как в настоящем
+/// анализаторе).
+pub fn spectrum_value(spectrum: &[f32], index: usize, count: usize) -> f32 {
+    if spectrum.is_empty() {
+        return 0.0;
+    }
+    if count <= 1 {
+        return spectrum[0];
+    }
+    let position = (index as f32 / count as f32).powf(SPECTRUM_CURVE) * (spectrum.len() - 1) as f32;
+    let low = (position.floor() as usize).min(spectrum.len() - 1);
+    let high = (low + 1).min(spectrum.len() - 1);
+    let mix = position - low as f32;
+    spectrum[low] * (1.0 - mix) + spectrum[high] * mix
+}
+
+/// Насколько полосы пола сжаты к низким частотам.
+///
+/// Больше — больше места достаётся верхам спектра.
+pub const SPECTRUM_CURVE: f32 = 2.0;
+
+/// Прямоугольник полосы под плеером: свободное место между уведомлениями и
+/// футером, по всей ширине содержимого.
+///
+/// Полоса идёт от края панели библиотеки до края окна: композиция стоит на
+/// светящемся полу, и пустоты под диском не остаётся (владелец: «под плеером
+/// слишком много пустого пространства»).
+pub fn floor_rect(content: Rect, layout: &ColumnLayout) -> Rect {
+    let gap = 8.0;
+    let top = content.min.y + layout.notification_bottom() + gap;
+    let bottom = content.min.y + layout.footer_top(content.height()) - gap;
+    Rect::from_min_size(
+        Pos2::new(content.min.x, top),
+        Vec2::new(content.width(), (bottom - top).max(0.0)),
+    )
 }
 
 /// Что показано в панели библиотеки.
@@ -684,6 +796,17 @@ impl SatoriaApp {
             Vec2::new(info_width, content.height()),
         );
         self.draw_info_column(ui, info_rect, metrics);
+        // Полоса под плеером: она занимает свободное место между
+        // уведомлениями и футером и идёт по всей ширине содержимого, под
+        // диском тоже.
+        let layout = ColumnLayout::new(
+            content.height(),
+            matches!(metrics.cover_size, size if size < 260.0),
+        );
+        let floor = floor_rect(content, &layout);
+        if floor.height() > 8.0 {
+            self.draw_floor(ui, floor);
+        }
     }
 
     /// Кнопка сворачивания панели библиотеки: полоса с рамкой и шевроном.
@@ -1469,22 +1592,13 @@ impl SatoriaApp {
     /// остаётся одинаковым.
     fn draw_info_column(&mut self, ui: &mut Ui, area: Rect, metrics: &LayoutMetrics) {
         let compact = matches!(metrics.cover_size, size if size < 260.0);
-        let info_height = if compact { 96.0 } else { 118.0 };
-        let transport_height = if compact { 118.0 } else { 132.0 };
-        let footer_height = 34.0;
-        // Своя зона под уведомления: она всегда на месте, поэтому сообщение
-        // не сдвигает соседние элементы.
-        let notification_height = 26.0;
-        let gap = 16.0;
-        // Визуализация занимает свободное место колонки: волна — заметный
-        // элемент композиции, а не тонкая полоска.
-        let viz_height = (area.height()
-            - info_height
-            - transport_height
-            - footer_height
-            - notification_height
-            - gap * 2.0)
-            .clamp(if compact { 84.0 } else { 104.0 }, if compact { 150.0 } else { 240.0 });
+        let layout = ColumnLayout::new(area.height(), compact);
+        let info_height = layout.info;
+        let transport_height = layout.transport;
+        let footer_height = layout.footer;
+        let notification_height = layout.notification;
+        let gap = layout.gap;
+        let viz_height = layout.viz;
 
         let info_rect = Rect::from_min_size(area.min, Vec2::new(area.width(), info_height));
         let viz_rect = Rect::from_min_size(
@@ -1543,6 +1657,92 @@ impl SatoriaApp {
                     .layout(Layout::top_down(Align::Min)),
             );
             self.draw_footer(&mut column, footer_rect);
+        }
+    }
+
+    /// Полоса спектра под плеером — «пол» композиции.
+    ///
+    /// Полоса идёт по всей ширине содержимого и светится: пустое место под
+    /// плеером становится частью композиции, а не дырой в ней (владелец: «под
+    /// плеером слишком много пустого пространства»). Свечение усиливается
+    /// энергией музыки и пульсирует на доле.
+    fn draw_floor(&mut self, ui: &mut Ui, rect: Rect) {
+        let palette = self.palette;
+        let painter = ui.painter();
+        let spectrum = &self.viz_frame.spectrum;
+        if spectrum.is_empty() || rect.height() <= 1.0 {
+            return;
+        }
+        let baseline = rect.max.y - FLOOR_REFLECTION;
+        let max_height = (baseline - rect.min.y).max(1.0);
+        let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
+        let step = rect.width() / count as f32;
+        let bar_width = (step * 0.55).max(1.5);
+        let energy = self.viz_frame.energy.clamp(0.0, 1.0);
+        let pulse = self.motion.pulse().clamp(0.0, 1.0);
+        // Свечение пола: энергия музыки и пульс доли.
+        let glow = 0.55 + energy.sqrt() * 0.5 + pulse * 0.35;
+        let clipped = painter.with_clip_rect(rect);
+        for index in 0..count {
+            // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
+            // этого пол был бы еле виден.
+            let value = spectrum_value(spectrum, index, count).clamp(0.02, 1.0).powf(0.7);
+            let height = (max_height * value).max(1.0);
+            let x = rect.left() + step * index as f32 + (step - bar_width) * 0.5;
+            let bar = Rect::from_min_size(
+                Pos2::new(x, baseline - height),
+                Vec2::new(bar_width, height),
+            );
+            let mix = index as f32 / count.max(1) as f32;
+            let color = palette.accent.lerp_to_gamma(palette.accent_secondary, mix);
+            // Ореол полосы — мягкий свет вокруг неё.
+            clipped.rect_filled(
+                bar.expand(3.0),
+                render::corner(4.0),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (glow * 30.0) as u8),
+            );
+            // Сама полоса.
+            clipped.rect_filled(
+                bar,
+                render::corner(2.0),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (glow * 190.0) as u8),
+            );
+            // Отражение под базовой линией: полоса «отражается» в полу.
+            for copy in 1..=FLOOR_REFLECTIONS {
+                let part = 1.0 - (copy - 1) as f32 / FLOOR_REFLECTIONS as f32;
+                let reflect = Rect::from_min_size(
+                    Pos2::new(bar.min.x, baseline),
+                    Vec2::new(bar.width(), bar.height() * part),
+                );
+                clipped.rect_filled(
+                    reflect,
+                    render::corner(1.0),
+                    Color32::from_rgba_unmultiplied(
+                        color.r(),
+                        color.g(),
+                        color.b(),
+                        (glow * 70.0 / copy as f32) as u8,
+                    ),
+                );
+            }
+        }
+        // Светящаяся линия пола под полосами.
+        for index in 0..3 {
+            let alpha = (glow * 80.0 / (index + 1) as f32) as u8;
+            let offset = index as f32 * 1.5;
+            clipped.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(rect.left(), baseline - offset),
+                    Vec2::new(rect.width(), 1.2),
+                ),
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(
+                    palette.accent.r(),
+                    palette.accent.g(),
+                    palette.accent.b(),
+                    alpha,
+                ),
+            );
         }
     }
 
@@ -2977,6 +3177,44 @@ mod tests {
         let inside = Rect::from_min_size(Pos2::new(10.0, 120.0), Vec2::new(200.0, 16.0));
         let clipped = row_painter(&painter, inside);
         assert_eq!(clipped.clip_rect().height(), 16.0);
+    }
+
+    #[test]
+    fn the_floor_takes_the_free_space() {
+        // Полоса под плеером занимает свободное место между уведомлениями и
+        // футером: пустоты под плеером не остаётся (владелец: «под плеером
+        // слишком много пустого пространства»).
+        let height = 823.0;
+        let content = Rect::from_min_size(Pos2::new(280.0, 0.0), Vec2::new(1248.0, height));
+        let layout = ColumnLayout::new(height, false);
+        let floor = floor_rect(content, &layout);
+        assert!(
+            floor.height() > 100.0,
+            "под плеером должно быть место, а не пустота: {}",
+            floor.height()
+        );
+        // Полоса идёт по всей ширине содержимого — под диском тоже.
+        assert_eq!(floor.left(), content.left());
+        assert_eq!(floor.right(), content.right());
+        // И не наезжает на уведомления и на футер.
+        assert!(floor.top() >= content.min.y + layout.notification_bottom());
+        assert!(floor.bottom() <= content.min.y + layout.footer_top(height));
+    }
+
+    #[test]
+    fn spectrum_value_spreads_the_bass() {
+        // Раскладка по частоте логарифмическая: низкие частоты не занимают
+        // половину ширины полосы. Растущий спектр показывает, где стоит полоса:
+        // при линейной раскладке середина смотрела бы на середину спектра.
+        let spectrum = vec![0.0, 1.0, 2.0, 3.0];
+        assert_eq!(spectrum_value(&spectrum, 0, 4), 0.0);
+        let middle = spectrum_value(&spectrum, 2, 4);
+        assert!(
+            middle < 1.5,
+            "середина полосы должна смотреть ниже по спектру: {middle}"
+        );
+        // Пустой спектр — ноль, а не паника.
+        assert_eq!(spectrum_value(&[], 0, 8), 0.0);
     }
 
     #[test]
