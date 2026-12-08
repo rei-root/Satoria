@@ -90,6 +90,35 @@ pub enum Icon {
 /// Иконка, её растр и признак «свой цвет».
 type IconEntry = (Icon, &'static [u8], bool);
 
+/// Растр авторского кольца вокруг обложки.
+const RING_ICON: &[u8] = include_bytes!("../assets/icons/png/satoria_ring_frame.png");
+
+/// Слой кольца: каким цветом темы он красится.
+///
+/// Рисунок кольца трёхцветный: розовый, почти белый и фиолетовый. Интерфейс
+/// красится акцентом, поэтому растр делится на слои по цвету, и каждый слой
+/// рисуется своим цветом темы — так кольцо меняет цвет вместе с интерфейсом,
+/// а рисунок остаётся авторским.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingLayer {
+    /// Акцент темы (розовый в рисунке).
+    Accent,
+    /// Цвет текста (почти белый в рисунке).
+    Text,
+    /// Второй акцент (фиолетовый в рисунке).
+    Secondary,
+    /// Фон (тёмная деталь рисунка — «болтик» на кольце).
+    Background,
+}
+
+/// Цвета авторского рисунка кольца: по ним пиксель попадает в слой.
+const RING_SOURCE_COLORS: [(Color32, RingLayer); 4] = [
+    (Color32::from_rgb(0xFF, 0x4F, 0xCB), RingLayer::Accent),
+    (Color32::from_rgb(0xF4, 0xF2, 0xFA), RingLayer::Text),
+    (Color32::from_rgb(0xC7, 0x7D, 0xFF), RingLayer::Secondary),
+    (Color32::from_rgb(0x08, 0x09, 0x0D), RingLayer::Background),
+];
+
 /// Все иконки: растр встроен в бинарь, сборка не зависит от ImageMagick.
 const ICONS: &[IconEntry] = &[
     (Icon::Play, include_bytes!("../assets/icons/png/play.png"), false),
@@ -142,6 +171,8 @@ const ICONS: &[IconEntry] = &[
 #[derive(Clone, Default)]
 pub struct IconSet {
     textures: Vec<(Icon, TextureHandle)>,
+    /// Слои кольца: каждый слой — свой цвет темы.
+    ring: Vec<(TextureHandle, RingLayer)>,
 }
 
 impl IconSet {
@@ -171,7 +202,64 @@ impl IconSet {
                 (*icon, ctx.load_texture(name, image, options))
             })
             .collect();
-        Self { textures }
+        Self {
+            textures,
+            ring: load_ring(ctx, options),
+        }
+    }
+
+    /// Нарисовать кольцо вокруг обложки.
+    ///
+    /// Слои идут друг за другом: каждый покрашен в свой цвет темы, поэтому
+    /// кольцо меняет цвет вместе с интерфейсом. `rotation` — угол в радианах:
+    /// положительный крутит кольцо по часовой стрелке.
+    pub fn draw_ring(
+        &self,
+        painter: &Painter,
+        center: Pos2,
+        radius: f32,
+        rotation: f32,
+        palette: &crate::theme::Palette,
+    ) {
+        for (texture, layer) in &self.ring {
+            let color = match layer {
+                RingLayer::Accent => palette.accent,
+                RingLayer::Text => palette.text,
+                RingLayer::Secondary => palette.accent_secondary,
+                RingLayer::Background => palette.background,
+            };
+            let mesh = render::disc_mesh(
+                center,
+                radius,
+                rotation,
+                render::full_uv(),
+                color,
+                texture.id(),
+            );
+            painter.add(mesh);
+        }
+    }
+
+    /// Нарисовать иконку, вписанную в круг: углы иконки обрезаются окружностью.
+    pub fn draw_in_disc(
+        &self,
+        painter: &Painter,
+        center: Pos2,
+        radius: f32,
+        icon: Icon,
+        tint: Color32,
+    ) {
+        let Some((_, texture)) = self.textures.iter().find(|(item, _)| *item == icon) else {
+            return;
+        };
+        let fixed = ICONS
+            .iter()
+            .find(|(item, _, _)| *item == icon)
+            .map(|(_, _, fixed)| *fixed)
+            .unwrap_or(false);
+        let color = if fixed { Color32::WHITE } else { tint };
+        let mesh = render::disc_mesh(center, radius, 0.0, render::full_uv(), color, texture.id());
+        painter.add(mesh);
     }
 
     /// Нарисовать иконку в центре `center` размером `size`.
@@ -217,9 +305,72 @@ impl IconSet {
     }
 }
 
+/// Слой, которому принадлежит пиксель: по ближайшему цвету рисунка.
+///
+/// Полупрозрачные края хранят исходный цвет и меняют только альфу, поэтому
+/// край ложится в свой слой, а не в соседний.
+fn ring_layer_of(pixel: [u8; 4]) -> Option<RingLayer> {
+    let [r, g, b, a] = pixel;
+    if a == 0 {
+        return None;
+    }
+    let mut best: Option<(u32, RingLayer)> = None;
+    for (source, layer) in RING_SOURCE_COLORS.iter() {
+        let dr = r as i32 - source.r() as i32;
+        let dg = g as i32 - source.g() as i32;
+        let db = b as i32 - source.b() as i32;
+        let distance = (dr * dr + dg * dg + db * db) as u32;
+        if best.map(|(current, _)| distance < current).unwrap_or(true) {
+            best = Some((distance, *layer));
+        }
+    }
+    best.map(|(_, layer)| layer)
+}
+
+/// Загрузить кольцо и разложить растр по слоям цвета.
+///
+/// Каждый слой — белая текстура с альфой: цвет слоя задаёт интерфейс, поэтому
+/// один и тот же рисунок подходит к любой теме.
+fn load_ring(ctx: &Context, options: egui::TextureOptions) -> Vec<(TextureHandle, RingLayer)> {
+    let Some(buffer) = image::load_from_memory(RING_ICON)
+        .ok()
+        .map(|image| image.to_rgba8())
+    else {
+        return Vec::new();
+    };
+    let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+    let mut layers: Vec<(RingLayer, Vec<u8>)> = RING_SOURCE_COLORS
+        .iter()
+        .map(|(_, layer)| (*layer, vec![0u8; width * height * 4]))
+        .collect();
+    for (index, pixel) in buffer.pixels().enumerate() {
+        let Some(layer) = ring_layer_of(pixel.0) else {
+            continue;
+        };
+        let slot = layers
+            .iter_mut()
+            .find(|(name, _)| *name == layer)
+            .map(|(_, pixels)| pixels)
+            .expect("слой кольца объявлен");
+        let offset = index * 4;
+        slot[offset] = 255;
+        slot[offset + 1] = 255;
+        slot[offset + 2] = 255;
+        slot[offset + 3] = pixel.0[3];
+    }
+    layers
+        .into_iter()
+        .filter(|(_, pixels)| pixels.chunks_exact(4).any(|pixel| pixel[3] > 0))
+        .map(|(layer, pixels)| {
+            let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
+            let name = format!("satoria-ring-{layer:?}");
+            (ctx.load_texture(name, image, options), layer)
+        })
+        .collect()
+}
+
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests {    use super::*;
 
     #[test]
     fn icons_are_embedded_and_non_empty() {
@@ -236,5 +387,35 @@ mod tests {
         let count = names.len();
         names.dedup();
         assert_eq!(names.len(), count, "имена иконок повторяются");
+    }
+
+    #[test]
+    fn ring_icon_is_embedded() {
+        // Растр кольца встроен в бинарь: приложение не зависит от ImageMagick.
+        assert!(!RING_ICON.is_empty(), "растр кольца пустой");
+        let decoded = image::load_from_memory(RING_ICON)
+            .ok()
+            .map(|image| image.to_rgba8())
+            .expect("растр кольца не читается");
+        assert!(
+            decoded.width() >= 256 && decoded.height() >= 256,
+            "растр кольца слишком мелкий: {}×{}",
+            decoded.width(),
+            decoded.height()
+        );
+        // В рисунке есть все цвета — иначе кольцо нечего перекрашивать.
+        let mut found = [false; 4];
+        for pixel in decoded.pixels() {
+            if let Some(layer) = ring_layer_of(pixel.0) {
+                let slot = match layer {
+                    RingLayer::Accent => 0,
+                    RingLayer::Text => 1,
+                    RingLayer::Secondary => 2,
+                    RingLayer::Background => 3,
+                };
+                found[slot] = true;
+            }
+        }
+        assert!(found.iter().all(|seen| *seen), "в рисунке не все цвета: {found:?}");
     }
 }

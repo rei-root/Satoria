@@ -54,6 +54,74 @@ pub fn full_uv() -> Rect {
     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
 }
 
+/// Прямоугольник картинки, вписанной в круг, — в координатах текстуры.
+///
+/// Картинка вписывается в круг по диагонали: её углы касаются окружности, и
+/// вся картинка видна целиком, без искажений и без обрезки по принципу cover.
+pub fn contain_in_disc_uv(source: Vec2) -> Rect {
+    let diagonal = source.length().max(1.0);
+    let size = Vec2::new(source.x / diagonal, source.y / diagonal);
+    Rect::from_center_size(Pos2::new(0.5, 0.5), size)
+}
+
+/// Круг, натянутый на текстуру: рисунок вписан в круг и повёрнут на угол.
+///
+/// egui не умеет ни поворачивать текстуру, ни обрезать её по кругу, поэтому
+/// круг строится мешем: вершины задают круг, а UV — рисунок. Поворот — это
+/// сдвиг UV вокруг центра; в UV ось Y тоже направлена вниз, поэтому знак угла
+/// тот же, что и на экране: положительный угол крутит рисунок по часовой
+/// стрелке.
+///
+/// `uv` — прямоугольник текстуры, который попадает в круг (см.
+/// [`contain_in_disc_uv`]).
+pub fn disc_mesh(
+    center: Pos2,
+    radius: f32,
+    rotation: f32,
+    uv: Rect,
+    color: Color32,
+    texture: egui::TextureId,
+) -> egui::epaint::Mesh {
+    const SEGMENTS: usize = 64;
+    let mut vertices = Vec::with_capacity(SEGMENTS + 2);
+    let mut indices = Vec::with_capacity(SEGMENTS * 3);
+    let uv_center = uv.center();
+    let (sin, cos) = (-rotation).sin_cos();
+    let uv_of = |pos: Pos2| -> Pos2 {
+        let local = (pos - center) / (radius * 2.0) + Vec2::splat(0.5);
+        let point = uv.min + local * uv.size();
+        let offset = point - uv_center;
+        uv_center + Vec2::new(
+            offset.x * cos - offset.y * sin,
+            offset.x * sin + offset.y * cos,
+        )
+    };
+    vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: uv_of(center),
+        color,
+    });
+    for index in 0..=SEGMENTS {
+        let angle = index as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        let pos = center + Vec2::new(angle.cos(), angle.sin()) * radius;
+        vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: uv_of(pos),
+            color,
+        });
+    }
+    for index in 0..SEGMENTS {
+        indices.push(0);
+        indices.push(1 + index as u32);
+        indices.push(2 + index as u32);
+    }
+    egui::epaint::Mesh {
+        indices,
+        vertices,
+        texture_id: texture,
+    }
+}
+
 /// Полупрозрачная панель: тень, поверхность, тонкая граница.
 pub fn panel(painter: &Painter, rect: Rect, radius: f32, palette: &Palette) {
     painter.rect_filled(

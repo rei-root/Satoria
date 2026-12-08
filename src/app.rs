@@ -1503,19 +1503,14 @@ impl SatoriaApp {
             if playing { 1.0 } else { 0.5 },
         );
 
-        // Кольцо с засечками — позади карточки, как HUD-декор.
-        let ring_radius = card.width() * 0.58;
-        render::ring_marks(
+        // Кольцо — авторский рисунок: слои красятся цветами темы, поэтому
+        // кольцо меняет цвет вместе с интерфейсом.
+        self.icons.draw_ring(
             painter,
             card.center(),
-            ring_radius,
-            Color32::from_rgba_unmultiplied(
-                palette.accent_secondary.r(),
-                palette.accent_secondary.g(),
-                palette.accent_secondary.b(),
-                if playing { 0xB0 } else { 0x70 },
-            ),
+            card.width() * 0.64,
             self.phase() * 0.25,
+            &palette,
         );
 
         render::panel(painter, card, 18.0, &palette);

@@ -20,6 +20,11 @@ for file in "$SVG_DIR"/*.svg; do
     source="$file"
     size="96x96"
     case "$name" in
+        satoria_ring_frame)
+            # Рисунок кольца тонкий: на 96×96 засечки и штрихи сливаются,
+            # поэтому кольцо растрируется крупнее.
+            size="512x512"
+            ;;
         satoria_no_cover)
             sed -e 's/#FF4FCB/#FFFFFF/g' -e 's/#F4F2FA/#FFFFFF/g' "$file" > "$TMP_DIR/$name.svg"
             source="$TMP_DIR/$name.svg"
