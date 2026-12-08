@@ -99,6 +99,13 @@ pub const LIBRARY_WIDTH_TAU: f32 = 0.35;
 /// Ширина панели, с которой появляется шапка (поиск и иконки вкладок), px.
 pub const LIBRARY_HEADER_MIN_WIDTH: f32 = 120.0;
 
+/// Ширина окна настроек, px.
+///
+/// Меню было плотным: элементы шли впритык. Окно шире, а блоки разделены
+/// заголовками и разделителями (владелец: «Меню настроек слишком плотное,
+/// дай ему больше пространства и разграничь визуально элементы»).
+pub const SETTINGS_WIDTH: f32 = 320.0;
+
 /// За какое время альбомы сменяются треками и обратно, с.
 ///
 /// Ход идёт по кривой сглаженного шага: список не прыгает, а уезжает
@@ -3203,6 +3210,11 @@ impl SatoriaApp {
     /// Здесь же — источник акцента: с обложки, готовые цвета и ручной выбор
     /// (владелец: «перенеси туда пункт с авто-выбором акцентного цвета с
     /// обложки, с готовыми акцентными цветами, с ручной настройкой цвета»).
+    ///
+    /// Элементы разбиты на блоки с заголовками и разделителями, а окно
+    /// шире: меню было плотным, и элементы в нём не было видно (владелец:
+    /// «Меню настроек слишком плотное, дай ему больше пространства и
+    /// разграничь визуально элементы»).
     fn draw_settings(&mut self, ctx: &egui::Context) {
         let palette = self.palette;
         egui::Window::new("Настройки")
@@ -3210,58 +3222,65 @@ impl SatoriaApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
+                ui.set_min_width(SETTINGS_WIDTH);
                 ui.label(
                     egui::RichText::new("Настройки")
                         .font(FontId::proportional(16.0))
                         .family(FontFamily::Monospace)
                         .color(palette.text),
                 );
-                ui.horizontal(|ui| {
-                    ui.label("Тема");
-                    for kind in ThemeKind::ALL {
-                        let selected = self.accent_source() == AccentSource::Theme && self.theme == kind;
-                        if ui.selectable_label(selected, kind.label()).clicked() {
-                            self.theme = kind;
-                            self.set_accent_source(AccentSource::Theme);
+                ui.add_space(6.0);
+                // Тема.
+                settings_block(ui, &palette, "Тема", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for kind in ThemeKind::ALL {
+                            let selected =
+                                self.accent_source() == AccentSource::Theme && self.theme == kind;
+                            if ui.selectable_label(selected, kind.label()).clicked() {
+                                self.theme = kind;
+                                self.set_accent_source(AccentSource::Theme);
+                            }
                         }
-                    }
+                    });
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Акцент");
-                    for source in AccentSource::ALL {
-                        let selected = self.accent_source() == source;
-                        if ui.selectable_label(selected, source.label()).clicked() {
-                            self.set_accent_source(source);
+                // Откуда берётся акцент.
+                settings_block(ui, &palette, "Источник акцента", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for source in AccentSource::ALL {
+                            let selected = self.accent_source() == source;
+                            if ui.selectable_label(selected, source.label()).clicked() {
+                                self.set_accent_source(source);
+                            }
                         }
-                    }
+                    });
                 });
                 // Готовые акцентные цвета — образцами.
-                ui.horizontal(|ui| {
-                    ui.label("Цвета");
-                    for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
-                        let selected = self.accent_source() == AccentSource::Preset
-                            && self.settings.accent_preset == index;
-                        let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-                        ui.painter().rect_filled(rect, render::corner(4.0), *color);
-                        if selected {
-                            ui.painter().rect_stroke(
-                                rect,
-                                render::corner(4.0),
-                                Stroke::new(2.0, palette.text),
-                                egui::StrokeKind::Inside,
-                            );
+                settings_block(ui, &palette, "Готовые цвета", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, color) in theme::PRESET_ACCENTS.iter().enumerate() {
+                            let selected = self.accent_source() == AccentSource::Preset
+                                && self.settings.accent_preset == index;
+                            let (rect, response) =
+                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                            ui.painter().rect_filled(rect, render::corner(5.0), *color);
+                            if selected {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    render::corner(5.0),
+                                    Stroke::new(2.0, palette.text),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if response.clicked() {
+                                self.settings.accent_preset = index;
+                                self.set_accent_source(AccentSource::Preset);
+                            }
+                            ui.add_space(6.0);
                         }
-                        if response.clicked() {
-                            self.settings.accent_preset = index;
-                            self.set_accent_source(AccentSource::Preset);
-                        }
-                        ui.add_space(4.0);
-                    }
+                    });
                 });
                 // Ручной выбор цвета: оттенок и светлота.
-                ui.horizontal(|ui| {
-                    ui.label("Свой");
+                settings_block(ui, &palette, "Свой цвет", |ui| {
                     let mut hue = self.settings.accent_hue;
                     let mut light = self.settings.accent_light;
                     let mut changed = false;
@@ -3285,12 +3304,17 @@ impl SatoriaApp {
                         self.set_accent_source(AccentSource::Manual);
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
-                    ui.checkbox(
-                        &mut self.settings.tempo_reactive,
-                        "Зависимость визуала от темпа",
-                    );
+                // Поведение интерфейса.
+                settings_block(ui, &palette, "Поведение", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.reduce_motion, "Уменьшить анимацию");
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(
+                            &mut self.settings.tempo_reactive,
+                            "Зависимость визуала от темпа",
+                        );
+                    });
                     ui.label(
                         egui::RichText::new(format!("качество: {:?}", self.quality))
                             .font(FontId::proportional(11.0))
@@ -3953,6 +3977,32 @@ fn plural_tracks(count: usize) -> &'static str {
         2..=4 if count % 100 < 10 || count % 100 >= 20 => "трека",
         _ => "треков",
     }
+}
+
+/// Блок настроек: заголовок, содержимое и разделитель.
+///
+/// Меню настроек было плотным: строки шли подряд, и элементы в нём не было
+/// видно (владелец: «Меню настроек слишком плотное, дай ему больше
+/// пространства и разграничь визуально элементы»). Поэтому каждый блок
+/// отделён заголовком, отступом и разделителем.
+fn settings_block<R>(
+    ui: &mut Ui,
+    palette: &Palette,
+    title: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.label(
+        egui::RichText::new(title)
+            .font(FontId::proportional(11.0))
+            .family(FontFamily::Monospace)
+            .color(palette.text_muted),
+    );
+    ui.add_space(4.0);
+    let result = add_contents(ui);
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(8.0);
+    result
 }
 
 /// Кнопка-иконка в заданном прямоугольнике.
