@@ -85,6 +85,34 @@ pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 /// тише, чем у ритмичного трека.
 pub const CALM_TEMPO_FACTOR: f32 = 0.72;
 
+/// Скорость вращения обложки-диска, рад на единицу фазы.
+pub const DISC_SPIN: f32 = 0.45;
+
+/// Скорость вращения кольца, рад на единицу фазы.
+pub const RING_SPIN: f32 = 0.25;
+
+/// Радиус обложки-диска относительно половины кадра.
+///
+/// Кольцо рисуется по краю кадра, поэтому диск занимает меньше: между ними
+/// остаётся просвет.
+pub const COVER_DISC_RATIO: f32 = 0.78;
+
+/// Радиус дырки в центре диска относительно его радиуса.
+pub const COVER_HOLE_RATIO: f32 = 0.10;
+
+/// Угол вращения обложки-диска: против часовой стрелки.
+///
+/// Обложка крутится в одну сторону, кольцо — в другую (владелец: «диск
+/// вращаться будет против часовой, а кольцо по часовой»).
+pub fn disc_rotation(phase: f32) -> f32 {
+    -phase * DISC_SPIN
+}
+
+/// Угол вращения кольца: по часовой стрелке.
+pub fn ring_rotation(phase: f32) -> f32 {
+    phase * RING_SPIN
+}
+
 /// Множитель скорости визуала по темпу и энергии музыки.
 ///
 /// `playing` — идёт ли воспроизведение: в простое фон идёт обычной
@@ -1478,27 +1506,24 @@ impl SatoriaApp {
         Some(notification.text.clone())
     }
 
-    /// Обложка: карточка, сегментированный контур, ореол, кольцо с засечками.
+    /// Обложка: диск, который вращается, и кольцо вокруг него.
+    ///
+    /// Обложка показывается как виниловый диск: картинка вписана в круг по
+    /// диагонали, поэтому видна целиком и пропорции не ломаются. Диск
+    /// вращается против часовой стрелки, кольцо — по часовой.
     fn draw_cover(&mut self, ui: &mut Ui, rect: Rect) {
         let painter = ui.painter();
         let palette = self.palette;
         let playing = self.engine.state() == PlayerState::Playing;
+        let center = rect.center();
+        let radius = rect.width() * 0.5;
+        let disc_radius = radius * COVER_DISC_RATIO;
 
-        // Кадр подстраивается под пропорции обложки: вся картинка видна
-        // целиком, ничего не обрезается (владелец: «обложка криво обрезается»).
-        let card = match &self.cover_texture {
-            Some(texture) => render::contain_rect(
-                render::texture_size(texture.resolution()),
-                rect,
-            ),
-            None => rect,
-        };
-
-        // Ореол за карточкой — мягкий свет изнутри композиции.
+        // Ореол за диском — мягкий свет изнутри композиции.
         render::halo(
             painter,
-            card.center(),
-            card.width() * 0.62,
+            center,
+            disc_radius * 1.3,
             palette.accent,
             if playing { 1.0 } else { 0.5 },
         );
@@ -1507,44 +1532,36 @@ impl SatoriaApp {
         // кольцо меняет цвет вместе с интерфейсом.
         self.icons.draw_ring(
             painter,
-            card.center(),
-            card.width() * 0.64,
-            self.phase() * 0.25,
+            center,
+            radius,
+            ring_rotation(self.phase()),
             &palette,
         );
 
-        render::panel(painter, card, 18.0, &palette);
         if let Some(texture) = &self.cover_texture {
-            let inner = card.shrink(2.0);
-            let clipped = painter.with_clip_rect(inner);
-            clipped.image(texture.id(), inner, render::full_uv(), Color32::WHITE);
-        } else {
-            // Обложки нет — стандартная заглушка.
-            // Заглушка занимает всю карточку: у неё своя рамка.
-            self.icons.draw(
-                painter,
-                card.center(),
-                card.width(),
-                Icon::NoCoverFull,
-                palette.accent,
+            // Картинка вписана в круг по диагонали: углы касаются окружности,
+            // и вся обложка видна целиком.
+            let uv = render::contain_in_disc_uv(render::texture_size(texture.resolution()));
+            let mesh = render::disc_mesh(
+                center,
+                disc_radius,
+                disc_rotation(self.phase()),
+                uv,
+                Color32::WHITE,
+                texture.id(),
             );
+            painter.add(mesh);
+        } else {
+            // Обложки нет — пустой диск с нотой.
+            painter.circle_filled(center, disc_radius, palette.surface_alt);
+            self.icons
+                .draw_in_disc(painter, center, disc_radius * 0.92, Icon::NoCoverFull, palette.accent);
         }
 
-        let glow = if playing { 1.0 } else { 0.45 };
-        render::glow_rect(painter, card, 18.0, palette.accent, glow);
-        // У заглушки своя рамка — второй контур не нужен.
-        if self.cover_texture.is_some() {
-            // Сегментированный неоновый контур: контур деликатный, с разрывами.
-            render::dashed_outline(
-                painter,
-                card.shrink(1.0),
-                18.0,
-                palette.accent,
-                1.6,
-                26.0,
-                12.0,
-            );
-        }
+        // Дырка в центре диска — как у виниловой пластинки.
+        let hole = disc_radius * COVER_HOLE_RATIO;
+        painter.circle_filled(center, hole, palette.background);
+        painter.circle_stroke(center, hole, Stroke::new(1.0, palette.border));
     }
 
     /// Блок информации: название, исполнитель, альбом.
@@ -2891,6 +2908,28 @@ mod tests {
             (tick - ANIMATION_FPS).abs() < f32::EPSILON,
             "тик в высоком качестве должен быть {ANIMATION_FPS}, а не {tick}"
         );
+    }
+
+    #[test]
+    fn cover_turns_into_a_disc() {
+        // Обложка — диск, который вращается против часовой стрелки, а кольцо
+        // вокруг него — по часовой (владелец: «диск вращаться будет против
+        // часовой, а кольцо по часовой»).
+        assert!(
+            disc_rotation(1.0) < 0.0,
+            "диск должен крутиться против часовой стрелки"
+        );
+        assert!(
+            ring_rotation(1.0) > 0.0,
+            "кольцо должно крутиться по часовой стрелке"
+        );
+        // Вращение непрерывное: угол меняется монотонно по фазе, а не
+        // прыгает по кадрам.
+        assert!(disc_rotation(2.0) < disc_rotation(1.0));
+        assert!(ring_rotation(2.0) > ring_rotation(1.0));
+        // Диск помещается в кадр и не наезжает на кольцо.
+        assert!(COVER_DISC_RATIO < 1.0);
+        assert!(COVER_HOLE_RATIO > 0.0 && COVER_HOLE_RATIO < 0.3);
     }
 
     #[test]

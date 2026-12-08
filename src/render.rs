@@ -138,30 +138,15 @@ pub fn panel(painter: &Painter, rect: Rect, radius: f32, palette: &Palette) {
     );
 }
 
-/// Контурное свечение: несколько затухающих обводок вокруг прямоугольника.
-///
-/// Свечение не требует отдельного прохода отрисовки — это несколько
-/// полупрозрачных контуров, что дёшево для GPU.
-pub fn glow_rect(painter: &Painter, rect: Rect, radius: f32, color: Color32, strength: f32) {
+/// Мягкий ореол за объектом — «свечение фона».
+pub fn halo(painter: &Painter, center: Pos2, radius: f32, color: Color32, strength: f32) {
     let strength = strength.clamp(0.0, 1.0);
-    if strength <= 0.01 {
-        return;
-    }
-    for (index, spread) in [7.0f32, 4.0, 2.0].iter().enumerate() {
-        let falloff = match index {
-            0 => 0.16,
-            1 => 0.30,
-            _ => 0.62,
-        };
-        let alpha = (falloff * strength * 255.0) as u8;
-        painter.rect_stroke(
-            rect.expand(*spread),
-            corner(radius + spread),
-            Stroke::new(
-                1.0 + (2 - index) as f32 * 0.6,
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
-            ),
-            StrokeKind::Middle,
+    for (index, factor) in [1.45f32, 1.2, 1.0].iter().enumerate() {
+        let alpha = (if index == 0 { 0.025 } else { 0.045 } * strength * 255.0) as u8;
+        painter.circle_filled(
+            center,
+            radius * factor,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
         );
     }
 }
@@ -254,82 +239,6 @@ pub fn rounded_rect_path(rect: Rect, radius: f32) -> Vec<Pos2> {
         }
     }
     points
-}
-
-/// Пунктирный контур: линия с разрывами — «сегментированный» неон.
-pub fn dashed_outline(
-    painter: &Painter,
-    rect: Rect,
-    radius: f32,
-    color: Color32,
-    width: f32,
-    dash: f32,
-    gap: f32,
-) {
-    let path = rounded_rect_path(rect, radius);
-    if path.len() < 2 {
-        return;
-    }
-    let stroke = Stroke::new(width, color);
-    let mut travelled = 0.0f32;
-    let mut drawing = true;
-    for pair in path.windows(2) {
-        let segment = (pair[1] - pair[0]).length();
-        if segment <= 0.0 {
-            continue;
-        }
-        let mut remaining = segment;
-        let mut start = pair[0];
-        while remaining > 0.0 {
-            let step = if drawing {
-                (dash - travelled).min(remaining)
-            } else {
-                (gap - travelled).min(remaining)
-            };
-            let end = start + (pair[1] - pair[0]).normalized() * step;
-            if drawing {
-                painter.line_segment([start, end], stroke);
-            }
-            start = end;
-            remaining -= step;
-            travelled += step;
-            if travelled >= if drawing { dash } else { gap } {
-                drawing = !drawing;
-                travelled = 0.0;
-            }
-        }
-    }
-}
-
-/// Мягкий ореол за объектом — «свечение фона».
-pub fn halo(painter: &Painter, center: Pos2, radius: f32, color: Color32, strength: f32) {
-    let strength = strength.clamp(0.0, 1.0);
-    for (index, factor) in [1.45f32, 1.2, 1.0].iter().enumerate() {
-        let alpha = (if index == 0 { 0.025 } else { 0.045 } * strength * 255.0) as u8;
-        painter.circle_filled(
-            center,
-            radius * factor,
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
-        );
-    }
-}
-
-/// Кольцо с засечками вокруг обложки — элемент HUD-композиции.
-pub fn ring_marks(painter: &Painter, center: Pos2, radius: f32, color: Color32, rotation: f32) {
-    let marks = 36;
-    for index in 0..marks {
-        let angle = rotation + index as f32 / marks as f32 * std::f32::consts::TAU;
-        let long = index % 3 == 0;
-        let inner = radius - if long { 12.0 } else { 6.0 };
-        let direction = Vec2::new(angle.cos(), angle.sin());
-        painter.line_segment(
-            [
-                Pos2::new(center.x + direction.x * inner, center.y + direction.y * inner),
-                Pos2::new(center.x + direction.x * radius, center.y + direction.y * radius),
-            ],
-            Stroke::new(1.0, color),
-        );
-    }
 }
 
 /// Редкие контуры на фоне: короткие сегменты, «проявляющиеся» во времени.
@@ -431,5 +340,69 @@ mod tests {
         let options = texture_options();
         assert_eq!(options.mipmap_mode, Some(egui::TextureFilter::Linear));
         assert_eq!(options.minification, egui::TextureFilter::Linear);
+    }
+
+    #[test]
+    fn cover_fits_the_disc() {
+        // Картинка вписана в круг по диагонали: углы касаются окружности, и
+        // вся обложка видна целиком, без обрезки и без искажений.
+        let square = contain_in_disc_uv(Vec2::new(400.0, 400.0));
+        let ratio = square.width() / square.height();
+        assert!((ratio - 1.0).abs() < 1e-4, "пропорции сломаны: {ratio}");
+        // Диагональ вписанного прямоугольника равна диаметру круга.
+        let diagonal = Vec2::new(square.width(), square.height()).length();
+        assert!(
+            (diagonal - 1.0).abs() < 1e-4,
+            "диагональ вписанной картинки должна равняться диаметру: {diagonal}"
+        );
+        // Широкая обложка: пропорции те же, вписана целиком.
+        let wide = contain_in_disc_uv(Vec2::new(400.0, 200.0));
+        assert!(
+            (wide.width() / wide.height() - 2.0).abs() < 1e-4,
+            "пропорции широкой обложки сломаны"
+        );
+        assert!((Vec2::new(wide.width(), wide.height()).length() - 1.0).abs() < 1e-4);
+
+        // Меш круга не выходит за круг.
+        let mesh = disc_mesh(
+            Pos2::new(100.0, 100.0),
+            40.0,
+            0.0,
+            square,
+            Color32::WHITE,
+            egui::TextureId::default(),
+        );
+        for vertex in &mesh.vertices {
+            let distance = (vertex.pos - Pos2::new(100.0, 100.0)).length();
+            assert!(
+                distance <= 40.0 + 1e-3,
+                "вершина круга вышла за круг: {distance}"
+            );
+        }
+        assert!(mesh.indices.len() >= 3 * 60, "круг должен быть гладким");
+    }
+
+    #[test]
+    fn disc_mesh_turns_the_picture_clockwise() {
+        // Знак поворота в UV: положительный угол крутит рисунок по часовой
+        // стрелке — верх текстуры уезжает вправо.
+        let mesh = disc_mesh(
+            Pos2::ZERO,
+            10.0,
+            std::f32::consts::FRAC_PI_2,
+            full_uv(),
+            Color32::WHITE,
+            egui::TextureId::default(),
+        );
+        let right = mesh
+            .vertices
+            .iter()
+            .find(|vertex| vertex.pos.x > 9.0 && vertex.pos.y.abs() < 0.01)
+            .expect("вершина на правом краю круга");
+        assert!(
+            right.uv.y < 0.1,
+            "верх текстуры должен уехать вправо (поворот по часовой): {:?}",
+            right.uv
+        );
     }
 }
