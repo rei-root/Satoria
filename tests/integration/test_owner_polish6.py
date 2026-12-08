@@ -39,10 +39,14 @@ def test_the_accent_is_recomputed_per_track(project_root: Path):
 
 
 def test_the_settings_are_a_floating_window(project_root: Path):
-    """Настройки — плавающее окно с выбором акцента (R6, AC6)."""
+    """Настройки — плавающее окно с выбором акцента (R6, AC6).
+
+    Проверка переписана 2026-12-08 (задача 013): у egui::Window анимации
+    закрытия нет, и окно исчезало мгновенно, поэтому оно сделано на egui::Area.
+    """
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
     theme = (project_root / "src" / "theme.rs").read_text(encoding="utf-8")
-    assert "egui::Window::new" in app, "настройки не всплывающим окном"
+    assert "egui::Area::new" in app, "настройки не своё окно"
     assert "PRESET_ACCENTS" in theme, "нет готовых акцентных цветов"
     assert "PRESET_ACCENTS" in app, "готовые цвета не выбрать в настройках"
     assert "egui::Slider::new" in app, "нет ручной настройки цвета"
