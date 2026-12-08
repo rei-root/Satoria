@@ -19,12 +19,12 @@ pub fn draw_flat(painter: &Painter, rect: Rect, palette: &Palette) {
     );
 }
 
-/// Форма волны: белые столбики и акцентная огибающая, как в референсе.
+/// Форма волны: белые столбики сигнала.
 ///
-/// В референсном видео две волны: ярко-белая (столбики сигнала) и
-/// акцентная (сглаженная огибающая снизу). Обе со свечением
-/// (владелец: «2 "волны", одна ярко-белая, вторая окрашено акцентным
-/// цветом, обе имеют эффект свечения»).
+/// Верхний визуализатор остаётся осцилограммой: огибающей амплитуды в нём
+/// нет (владелец: «А верхний аудировизуализатор, который в стиле осциллограммы,
+/// должен остаться как осцелограмма, без огибающей линии амплитуды»). Две
+/// волны — белая и акцентная — живут под плеером.
 pub fn draw_waveform(
     painter: &Painter,
     rect: Rect,
@@ -44,20 +44,44 @@ pub fn draw_waveform(
         );
         return;
     }
+    for shape in wave_shapes(rect, frame, progress) {
+        painter.add(shape);
+    }
+    if peaks
+        .iter()
+        .all(|(min, max)| max.abs() <= 0.001 && min.abs() <= 0.001)
+    {
+        // Тишина: ровная линия по центру — сигнал отсутствует, а не сломан.
+        painter.line_segment(
+            [
+                egui::Pos2::new(rect.left(), rect.center().y),
+                egui::Pos2::new(rect.right(), rect.center().y),
+            ],
+            Stroke::new(1.0, palette.text_muted.gamma_multiply(0.4)),
+        );
+    }
+}
+
+/// Фигуры осцилограммы: белые столбики сигнала.
+///
+/// Собраны в список, а не нарисованы сразу: так видно, что в осцилограмме
+/// нет линии акцентного цвета — верхний визуализатор остаётся
+/// осцилограммой.
+pub fn wave_shapes(rect: Rect, frame: &AnalysisFrame, progress: f32) -> Vec<egui::Shape> {
+    let peaks = &frame.waveform;
+    if peaks.is_empty() {
+        return Vec::new();
+    }
     let progress = progress.clamp(0.0, 1.0);
     let count = peaks.len();
     let step = rect.width() / count as f32;
     let center = rect.center().y;
     let half = rect.height() * 0.5;
-    let mut silent = true;
-    // Столбики: белые, со свечением. Пройденная часть — ярче.
+    let mut shapes = Vec::with_capacity(count * 2);
     for (index, (min, max)) in peaks.iter().enumerate() {
         let x = rect.left() + step * (index as f32 + 0.5);
         let top = center - max * half;
         let bottom = center - min * half;
-        if max.abs() > 0.001 || min.abs() > 0.001 {
-            silent = false;
-        }
         let played = index as f32 / count as f32 <= progress;
         let color = if played {
             Color32::WHITE
@@ -65,51 +89,117 @@ pub fn draw_waveform(
             Color32::WHITE.gamma_multiply(0.45)
         };
         // Свечение: широкий бледный след под тонкой линией.
-        painter.line_segment(
+        shapes.push(egui::Shape::line_segment(
             [egui::Pos2::new(x, top), egui::Pos2::new(x, bottom)],
             Stroke::new(3.0, color.gamma_multiply(0.18)),
-        );
-        painter.line_segment(
+        ));
+        shapes.push(egui::Shape::line_segment(
             [egui::Pos2::new(x, top), egui::Pos2::new(x, bottom)],
             Stroke::new(1.2, color),
-        );
+        ));
     }
-    // Огибающая: сглаженная нижняя граница сигнала, акцентным цветом.
-    let envelope = lower_envelope(peaks, rect, center, half);
-    for pair in envelope.windows(2) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(4.0, palette.accent.gamma_multiply(0.2)));
-    }
-    for pair in envelope.windows(2) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(2.0, palette.accent));
-    }
-    if silent {
-        // Тишина: ровная линия по центру — сигнал отсутствует, а не сломан.
-        painter.line_segment(
-            [
-                egui::Pos2::new(rect.left(), center),
-                egui::Pos2::new(rect.right(), center),
-            ],
-            Stroke::new(1.0, palette.text_muted.gamma_multiply(0.4)),
-        );
-    }
+    shapes
 }
 
-/// Сглаженная нижняя граница сигнала — огибающая волны.
+/// Сглаженная нижняя граница сигнала — нижний край полосы сигнала.
 ///
-/// Огибающая идёт по нижнему краю столбиков, как в референсном видео: одна
-/// волна белая, другая акцентная.
+/// Симметрично [`upper_envelope`]: из полосы сигнала получается его размах —
+/// высота волны в каждой точке.
 pub fn lower_envelope(
     peaks: &[(f32, f32)],
     rect: Rect,
     center: f32,
     half: f32,
 ) -> Vec<egui::Pos2> {
+    envelope_of(peaks, rect, center, half, false)
+}
+
+/// Сглаженный верхний край сигнала — верхний край полосы сигнала.
+pub fn upper_envelope(
+    peaks: &[(f32, f32)],
+    rect: Rect,
+    center: f32,
+    half: f32,
+) -> Vec<egui::Pos2> {
+    envelope_of(peaks, rect, center, half, true)
+}
+
+/// Сколько точек сигнала усредняется для волны пола.
+///
+/// Волна должна быть плавной, как в референсном видео: усреднение по
+/// пятнадцати точкам (при 240 колонках это примерно 80 px экрана) убирает
+/// дрожь и оставляет широкий холм.
+const WAVE_RIBBON_SMOOTHING: usize = 15;
+
+/// Белая волна пола: контур по размаху сглаженной полосы сигнала.
+///
+/// Размах полосы (верхний край минус нижний) отложен от основания: чем
+/// полоса шире, тем выше волна. Из этого получается сплошная белая волна
+/// (владелец: «та что спереди ярко белого цвета со свечением… При этом она
+/// должна быть сплошной»).
+///
+/// Размах усредняется по окну и отсчитывается от лучшего места: иначе тихая
+/// музыка даёт еле заметную полоску, а не волну.
+pub fn wave_ribbon(
+    peaks: &[(f32, f32)],
+    rect: Rect,
+    center: f32,
+    half: f32,
+    baseline: f32,
+    scale: f32,
+) -> Vec<egui::Pos2> {
+    let lower = lower_envelope(peaks, rect, center, half);
+    let upper = upper_envelope(peaks, rect, center, half);
+    let raw: Vec<f32> = lower
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (point.y - upper[index].y).max(0.0))
+        .collect();
+    let widths = smooth_widths(&raw, WAVE_RIBBON_SMOOTHING);
+    let best = widths.iter().cloned().fold(0.0f32, f32::max).max(1e-6);
+    lower
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            let height = (widths[index] / best) * scale * half;
+            egui::Pos2::new(point.x, baseline - height)
+        })
+        .collect()
+}
+
+/// Скользящее среднее по ширине полосы сигнала.
+fn smooth_widths(values: &[f32], window: usize) -> Vec<f32> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let window = window.max(1);
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let start = index.saturating_sub(window / 2);
+            let end = (index + window / 2 + 1).min(values.len());
+            let sum: f32 = values[start..end].iter().sum();
+            sum / (end - start) as f32
+        })
+        .collect()
+}
+
+/// Сглаженный край полосы сигнала: нижний (`upper` = false) или верхний.
+///
+/// Скользящее среднее по пяти точкам: край гладкий, без зубцов.
+fn envelope_of(
+    peaks: &[(f32, f32)],
+    rect: Rect,
+    center: f32,
+    half: f32,
+    upper: bool,
+) -> Vec<egui::Pos2> {
     if peaks.is_empty() {
         return Vec::new();
     }
     let count = peaks.len();
     let step = rect.width() / count as f32;
-    // Скользящее среднее по пяти точкам: огибающая гладкая, без зубцов.
     let mut points = Vec::with_capacity(count);
     for index in 0..count {
         let start = index.saturating_sub(2);
@@ -117,7 +207,7 @@ pub fn lower_envelope(
         let mut sum = 0.0;
         let mut weight = 0.0;
         for value in &peaks[start..end] {
-            sum += value.0;
+            sum += if upper { value.1 } else { value.0 };
             weight += 1.0;
         }
         let level = if weight > 0.0 { sum / weight } else { 0.0 };
@@ -215,6 +305,36 @@ mod tests {
             assert!(
                 (pair[0].y - pair[1].y).abs() < 12.0,
                 "огибающая не должна дрожать: {pair:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_oscillogram_has_no_envelope() {
+        // Верхний визуализатор — осцилограмма: белые столбики и ни одной
+        // линии акцентного цвета (владелец: «верхний аудиовизуализатор,
+        // который в стиле осциллограммы, должен остаться как осцилограмма,
+        // без огибающей линии амплитуды»).
+        let frame = AnalysisFrame {
+            waveform: vec![(-0.2, 0.8), (-0.4, 0.6), (-0.6, 0.4), (-0.3, 0.7)],
+            spectrum: vec![0.5, 0.3],
+            energy: 0.4,
+            tempo_bpm: 120.0,
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(400.0, 100.0));
+        let shapes = wave_shapes(rect, &frame, 0.5);
+        assert!(!shapes.is_empty(), "осцилограмма должна рисовать столбики");
+        let palette = Palette::for_theme(crate::theme::ThemeKind::Neon);
+        for shape in &shapes {
+            let color = match shape {
+                egui::Shape::LineSegment { stroke, .. } => stroke.color,
+                egui::Shape::Path(path) => path.fill,
+                _ => continue,
+            };
+            assert_ne!(color, palette.accent, "в осцилограмме осталась акцентная линия");
+            assert_ne!(
+                color, palette.accent_secondary,
+                "в осцилограмме остался сопутствующий цвет"
             );
         }
     }
