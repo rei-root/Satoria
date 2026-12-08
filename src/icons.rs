@@ -3,8 +3,8 @@
 //! Требование R12: иконки свои. Источники лежат в `assets/icons/svg`,
 //! растровые версии — в `assets/icons/png` (их собирает `make icons`).
 //! Одноцветные иконки перекрашиваются интерфейсом: активные — розовым,
-//! обычные — приглушённым серым. Иконки с собственным цветом (состояния
-//! повтора и перемешивания) не перекрашиваются.
+//! обычные — приглушённым серым. Иконки с собственным цветом (перемешивание
+//! и избранное) не перекрашиваются.
 
 use egui::{Color32, Context, Painter, Pos2, Rect, TextureHandle, Vec2};
 
@@ -127,9 +127,9 @@ const ICONS: &[IconEntry] = &[
     (Icon::Next, include_bytes!("../assets/icons/png/next.png"), false),
     (Icon::Shuffle, include_bytes!("../assets/icons/png/shuffle.png"), false),
     (Icon::ShuffleActive, include_bytes!("../assets/icons/png/shuffle-active.png"), true),
-    (Icon::RepeatOff, include_bytes!("../assets/icons/png/repeat-off.png"), true),
-    (Icon::RepeatOne, include_bytes!("../assets/icons/png/repeat-one.png"), true),
-    (Icon::RepeatAll, include_bytes!("../assets/icons/png/repeat-all.png"), true),
+    (Icon::RepeatOff, include_bytes!("../assets/icons/png/repeat-off.png"), false),
+    (Icon::RepeatOne, include_bytes!("../assets/icons/png/repeat-one.png"), false),
+    (Icon::RepeatAll, include_bytes!("../assets/icons/png/repeat-all.png"), false),
     (Icon::VolumeHigh, include_bytes!("../assets/icons/png/volume-high.png"), false),
     (Icon::VolumeLow, include_bytes!("../assets/icons/png/volume-low.png"), false),
     (Icon::VolumeMuted, include_bytes!("../assets/icons/png/volume-mute.png"), false),
@@ -387,6 +387,22 @@ mod tests {    use super::*;
         let count = names.len();
         names.dedup();
         assert_eq!(names.len(), count, "имена иконок повторяются");
+    }
+
+    #[test]
+    fn the_repeat_icons_are_tinted() {
+        // Кнопка повтора берёт акцентный цвет, а не розовый: иконка повтора
+        // одноцветная и красится цветом интерфейса (владелец: «При нажатии
+        // на кнопку повтора трека или альбома она принимает не акцентный
+        // цвет, а розовая»).
+        for icon in [Icon::RepeatOff, Icon::RepeatOne, Icon::RepeatAll] {
+            let fixed = ICONS
+                .iter()
+                .find(|(item, _, _)| *item == icon)
+                .map(|(_, _, fixed)| *fixed)
+                .unwrap_or(true);
+            assert!(!fixed, "иконка {icon:?} печётся своим цветом");
+        }
     }
 
     #[test]

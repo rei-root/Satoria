@@ -25,7 +25,7 @@ def test_the_waves_vanish_without_signal(project_root):
 
 def test_the_repeat_icon_is_tinted(project_root):
     """Иконка повтора одноцветная и красится цветом интерфейса (R3, AC3)."""
-    cargo_test(project_root, "app::tests::the_repeat_icon_is_tinted")
+    cargo_test(project_root, "icons::tests::the_repeat_icons_are_tinted")
 
 
 def test_the_accent_survives_the_panel(project_root):
