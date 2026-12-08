@@ -1,0 +1,26 @@
+# Слой unit задачи 012-satoria-polish-6.
+- id: T012_unit_waves
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish6.py
+  fn: test_the_waves_are_two_solid_humps
+- id: T012_unit_speed_menu
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish6.py
+  fn: test_the_speed_menu_opens_without_delay
+- id: T012_unit_disc
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_polish6.py
+  fn: test_the_disc_is_bigger
+- id: T012_unit_accent
+  layer: unit
+  covers: [R4, AC4]
+  file: tests/unit/test_polish6.py
+  fn: test_the_accent_follows_every_track
+- id: T012_unit_album_slide
+  layer: unit
+  covers: [R5, AC5]
+  file: tests/unit/test_polish6.py
+  fn: test_the_album_list_slides

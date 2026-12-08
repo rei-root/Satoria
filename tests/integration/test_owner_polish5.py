@@ -77,9 +77,14 @@ def test_the_accent_pair_follows_the_cover(binary: Path, project_root: Path):
 
 
 def test_the_cover_is_shown_whole_inside_the_disc(project_root: Path):
-    """Диск прежнего размера, картинка — круг с меньшим срезом (R6, AC7)."""
+    """Диск прежнего размера, картинка — круг с меньшим срезом (R6, AC7).
+
+    Размер диска владелец потом попросил увеличить («увеличь его диаметр
+    просто»), поэтому проверка переписана под новый размер: срез картинки
+    остался прежним.
+    """
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
-    assert "pub const COVER_DISC_RATIO: f32 = 0.78" in app, "размер диска изменился"
+    assert "pub const COVER_DISC_RATIO: f32 = 0.9" in app, "диск не увеличен"
     assert "disc_mesh" in app, "картинка обложки перестала быть кругом"
     assert "contain_in_disc_uv" not in app, "картинка обложки всё ещё вписана по диагонали"
     assert "render::full_uv()" in app, "картинка обложки рисуется не целиком"

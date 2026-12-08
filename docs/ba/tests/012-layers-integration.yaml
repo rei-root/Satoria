@@ -1,0 +1,36 @@
+# Слой integration задачи 012-satoria-polish-6.
+- id: T012_int_waves
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_waves_are_built_from_the_spectrum
+- id: T012_int_speed_menu
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_speed_menu_has_no_delay
+- id: T012_int_disc
+  layer: integration
+  covers: [R3, AC3]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_disc_is_bigger
+- id: T012_int_accent
+  layer: integration
+  covers: [R4, AC4]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_accent_is_recomputed_per_track
+- id: T012_int_settings
+  layer: integration
+  covers: [R6, AC6]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_settings_are_a_floating_window
+- id: T012_int_album_slide
+  layer: integration
+  covers: [R5, AC5]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_album_slide_is_animated
+- id: T012_int_viz_picker
+  layer: integration
+  covers: [R7, AC7]
+  file: tests/integration/test_owner_polish6.py
+  fn: test_the_viz_picker_has_name_icon_and_description

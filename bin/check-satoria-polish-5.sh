@@ -199,20 +199,21 @@ for fixture in ("cover.png", "plain.png"):
 print("акцент и сопутствующий цвет следуют за обложкой и остаются читаемыми")
 PY
 
-step "11/14 диск прежнего размера, обложка видна большая часть"
+step "11/14 диск увеличен, обложка видна большая часть"
 python3 - <<'PY'
 from pathlib import Path
 
 app = Path("src/app.rs").read_text(encoding="utf-8")
-# Размер диска прежний: COVER_DISC_RATIO не менялся с задачи 008.
-assert "pub const COVER_DISC_RATIO: f32 = 0.78" in app, "размер диска изменился"
+render = Path("src/render.rs").read_text(encoding="utf-8")
+# Диск увеличен: владелец попросил «увеличь его диаметр просто».
+assert "pub const COVER_DISC_RATIO: f32 = 0.9" in app, "диск не увеличен"
 # Картинка остаётся кругом, но срез меньше прежнего: в круг натягивается вся
 # текстура, а не её центральный кусок.
 assert "disc_mesh" in app, "картинка обложки перестала быть кругом"
 assert "contain_in_disc_uv" not in app, "картинка обложки всё ещё вписана по диагонали — срез не уменьшен"
 assert "render::full_uv()" in app, "картинка обложки рисуется не целиком"
 assert "disc_radius * COVER_ART_RATIO" in app, "картинка обложки не уменьшена в диске"
-print("диск прежнего размера, картинка — круг с меньшим срезом")
+print("диск увеличен, картинка — круг с меньшим срезом")
 PY
 
 step "12/14 тесты Rust"
