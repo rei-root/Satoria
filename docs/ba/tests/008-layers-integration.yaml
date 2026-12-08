@@ -1,0 +1,22 @@
+# Слой integration задачи 008-satoria-polish-2.
+# Проверки собранного бинаря и файлов репозитория.
+- id: T008_int_tempo_in_report
+  layer: integration
+  covers: [R7, AC9]
+  file: tests/integration/test_owner_polish2.py
+  fn: test_play_reports_the_tempo_and_the_energy
+- id: T008_int_ring_files
+  layer: integration
+  covers: [R3, AC6, AC12]
+  file: tests/integration/test_owner_polish2.py
+  fn: test_ring_svg_and_raster_are_in_the_repository
+- id: T008_int_ring_raster_size
+  layer: integration
+  covers: [R3, AC6]
+  file: tests/integration/test_owner_polish2.py
+  fn: test_ring_raster_is_big_enough_to_be_readable
+- id: T008_int_no_new_dependencies
+  layer: integration
+  covers: [R8, AC12]
+  file: tests/integration/test_owner_polish2.py
+  fn: test_no_new_dependencies_were_added

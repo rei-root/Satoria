@@ -1,0 +1,250 @@
+# Исследование документации фазы «интервью» задачи 008-satoria-polish-2.
+#
+# Что умеет платформа сегодня — по официальной документации и по локальным
+# исходникам зафиксированных версий. Решения BA по каждой возможности
+# записаны рядом: «нужно» означает, что возможность стала требованием.
+- id: SRC-008-01
+  phase: интервью
+  kind: capabilities
+  title: 'egui 0.38.0 — планирование перерисовки и счётчик кадров'
+  findings: 'Платформа умеет и то, что нужно владельцу: Context::request_repaint_after(delay)
+    просит перерисовку «не позже указанного срока» (документация прямо предупреждает,
+    что это способ экономить батарею, когда окно не в фокусе), а Context::request_repaint()
+    просит перерисовку немедленно — «если вы показываете анимацию». Счётчик кадров
+    есть в самой платформе: Context::cumulative_frame_nr() — «число завершённых кадров»,
+    cumulative_pass_nr() — число завершённых проходов, а Context::set_repaint_observer
+    позволяет интеграции «посчитать запросы на перерисовку» и увидеть, почему egui
+    перерисовывает. Значит частоту кадров можно измерить честно и показать владельцу,
+    а не оценивать на глаз. Причина, по которой у Satoria анимация шла низким fps,
+    видна в API: собственный request_repaint_after(1/8 с) в простое — это ровно тот
+    случай, для которого egui и предупреждает о потере плавности.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Context.html
+  version: 0.38.0
+  currency_evidence: 'crates.io: egui max_stable_version 0.38.0; docs.rs/egui/0.38.0 отдаёт
+    200; API сверен по локальным исходникам egui-0.38.0 (context.rs: request_repaint_after,
+    request_repaint, cumulative_frame_nr, set_repaint_observer) и Cargo.lock (egui 0.38.0)'
+  topics:
+  - egui::Context::request_repaint_after — перерисовка с задержкой
+  - egui::Context::request_repaint — немедленная перерисовка для анимации
+  - egui::Context::cumulative_frame_nr — счётчик кадров
+  - egui::Context::set_repaint_observer — наблюдение за запросами перерисовки
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  capabilities:
+  - id: C-egui-repaint
+    name: 'Планирование перерисовки и счётчик кадров (egui/eframe)'
+    decision: нужно
+    rationale: 'Владелец: «если не двигать курсор внутри окна, анимация будет с очень
+      низким фпс… она должна быть всегда в высоком качестве» — частота перерисовки
+      задаётся приложением, и измерить её можно штатным счётчиком кадров egui.'
+- id: SRC-008-02
+  phase: интервью
+  kind: capabilities
+  title: 'egui::Painter — диск, кольцо и пульсация фона'
+  findings: 'Painter умеет всё, что нужно для «винилового диска»: circle_filled и
+    circle_stroke рисуют круг и кольцо, line_segment — засечки и штрихи, rect_filled
+    с CornerRadius — скруглённые прямоугольники, image — текстуру по прямоугольнику с
+    UV. Вращение — это угол, а угол берётся из времени (фазы анимации), а не из счётчика
+    кадров: так картинка не дёргается при пропуске кадра. Прозрачность задаётся
+    Color32::from_rgba_unmultiplied, поэтому «дырка» в центре диска и свечение кольца
+    рисуются обычными средствами.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Painter.html
+  version: 0.38.0
+  currency_evidence: 'crates.io: egui max_stable_version 0.38.0; docs.rs/egui/0.38.0/egui/struct.Painter.html
+    отдаёт 200; API сверено по локальным исходникам egui-0.38.0 (painter.rs) и Cargo.lock
+    (egui 0.38.0)'
+  topics:
+  - egui::Painter::circle_filled и circle_stroke — круг и кольцо
+  - egui::Painter::image — текстура по прямоугольнику с UV
+  - egui::Color32::from_rgba_unmultiplied — прозрачность
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  capabilities:
+  - id: C-egui-painter
+    name: 'Произвольная отрисовка через egui::Painter'
+    decision: нужно
+    rationale: 'Владелец: «обложку я бы заменил на "диск" который вращается», «дизайн
+      кольца мне не нравится, сделал новое», «эффектов на фоне должно быть больше» —
+      всё это рисуется вручную.'
+- id: SRC-008-03
+  phase: интервью
+  kind: capabilities
+  title: 'Текстуры egui: загрузка растра и перекраска цветом интерфейса'
+  findings: 'Context::load_texture(name, image, options) кладёт растр в текстуру; TextureHandle::resolution()
+    отдаёт размеры, по которым считается кадр под пропорции. Текстура рисуется с
+    цветом-множителем: Painter::image(texture, rect, uv, tint) умножает текстуру на
+    tint, поэтому «свою цветную» картинку (здесь — кольцо с розовым, белым и фиолетовым)
+    нельзя перекрасить целиком в акцент: умножение оставит белый белым, а розовый
+    превратится в смесь. Два пути: (1) привести растр к одному цвету (белому) и красить
+    его tint-ом — тогда кольцо всегда одноцветное и меняет цвет вместе с акцентом;
+    (2) разложить растр на слои по цвету (розовый → accent, белый → text, фиолетовый →
+    accent_secondary) и красить каждый слой отдельно. Второй путь даёт авторский вид
+    «из трёх цветов» и всё же меняет цвет вместе с темой; он дороже: нужны отдельные
+    текстуры и раздельная отрисовка.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Context.html
+  version: 0.38.0
+  currency_evidence: 'crates.io: egui max_stable_version 0.38.0; docs.rs/egui/0.38.0 отдаёт
+    200; API load_texture сверен по локальным исходникам egui-0.38.0 (context.rs) и epaint-0.38.0
+    (TextureHandle::resolution), Cargo.lock (egui 0.38.0)'
+  topics:
+  - egui::Context::load_texture — растр в текстуру
+  - egui::TextureHandle::resolution — пропорции текстуры
+  - egui::Painter::image — текстура с цветом-множителем
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  capabilities:
+  - id: C-egui-images
+    name: 'Текстуры и картинки egui (load_texture, Painter::image)'
+    decision: нужно
+    rationale: 'Владелец: «новое кольцо… оно точно так же должно менять свой цвет как
+      и весь остальной интерфейс» и «обложка… пропорции картинки не ломались» — нужен
+      и растр кольца, и пропорции обложки.'
+- id: SRC-008-04
+  phase: интервью
+  kind: capabilities
+  title: 'ImageMagick 7 — растеризация авторского SVG в растр интерфейса'
+  findings: 'На машине стоит ImageMagick 7.1.2-36 с модулем SVG. Растеризация авторского
+    SVG делается как в bin/make-icons.sh: magick -background none file.svg -resize WxH out.png
+    — прозрачный фон сохраняется, размер задаётся явно. Проверено на файле владельца
+    satoria_ring_frame.svg (800×800, viewBox 0 0 400 400, прозрачный фон, цвета #FF4FCB,
+    #F4F2FA, #C77DFF и одна тёмная деталь #08090D): в файле нет повёрнутых эллипсов
+    (transform=rotate есть только у прямых линий), поэтому bin/normalize-svg.py проходит
+    по нему без изменений — растровщик нарисует всё как есть. Размер 96×96 для такого
+    рисунка мал: засечки по краю и штрихи сливаются; ориентир — 512×512, как у
+    satoria_no_cover.'
+  url: https://imagemagick.org/script/command-line-processing.php
+  version: 7.1.2-36
+  currency_evidence: 'magick -version на машине владельца: ImageMagick 7.1.2-36 Q16 x86_64
+    20261116; imagemagick.org/script/command-line-processing.php доступна; растровка проверена
+    на файле владельца satoria-icons/satoria_ring_frame.svg'
+  topics:
+  - magick -background none -resize — растеризация SVG с прозрачным фоном
+  - normalize-svg.py — приведение SVG к виду, который рисует ImageMagick
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-svg-raster
+    name: 'Растеризация авторских SVG в растр интерфейса (ImageMagick)'
+    decision: нужно
+    rationale: 'Владелец: «Дизайн кольца мне не нравится, сделал новое» — файл автора
+      копируется в assets/icons/svg, а растр пересобирается скриптом, а не рисуется
+      руками в коде.'
+- id: SRC-008-05
+  phase: интервью
+  kind: capabilities
+  title: 'egui::Response — клик по элементу управления'
+  findings: 'Ui::interact(rect, id, Sense::click) возвращает Response с clicked()/hovered();
+    это единственный способ в immediate-mode отличить «нажали» от «навели». Важно для
+    правки панели: кнопка сворачивания сейчас регистрируется на главном Ui, а панель —
+    дочерний Ui со своим ScrollArea; элемент управления должен быть и заметным, и
+    кликабельным, поэтому стоит проверить и геометрию, и порядок регистрации.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Response.html
+  version: 0.38.0
+  currency_evidence: 'crates.io: egui max_stable_version 0.38.0; docs.rs/egui/0.38.0/egui/struct.Response.html
+    отдаёт 200; API сверено по локальным исходникам egui-0.38.0 (response.rs) и Cargo.lock
+    (egui 0.38.0)'
+  topics:
+  - egui::Ui::interact — кликабельная область
+  - egui::Response::clicked и hovered — состояние элемента
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  capabilities:
+  - id: C-egui-input
+    name: 'Ввод egui: клик по элементу управления'
+    decision: нужно
+    rationale: 'Владелец: «по-прежнему нету функции сворачивания слева пункта с альбомами
+      и треками» — кнопка должна быть и заметной, и работающей.'
+- id: SRC-008-06
+  phase: интервью
+  kind: capabilities
+  title: 'cpal 0.18.2 — поток вывода и переход между треками'
+  findings: 'Поток вывода устроен блоками (BufferSize::Fixed(2048) — блок по 43 мс при
+    48 кГц); в колбэке нельзя ждать данных — это поток реального времени. Переключение
+    трека идёт через очередь: нажатие «вперёд» должно брать следующий ключ из очереди
+    альбома, а на последнем треке — следующий альбом по порядку панели. Смена трека
+    пересобирает очередь (queue.set_tracks), поэтому правило перехода живёт в одном
+    месте — его и надо переиспользовать, чтобы автопереход и кнопка вели себя одинаково.'
+  url: https://docs.rs/cpal/0.18.2/cpal/
+  version: 0.18.2
+  currency_evidence: 'crates.io: cpal max_stable_version 0.18.2; docs.rs/cpal/0.18.2 отдаёт
+    200; API сверен по локальным исходникам cpal-0.18.2 (traits.rs: build_output_stream)
+    и Cargo.lock (cpal 0.18.2)'
+  topics:
+  - cpal::Device::build_output_stream — колбэк вывода
+  - cpal::BufferSize::Fixed — размер блока вывода
+  deprecated_apis: []
+  applies_to:
+  - package: cpal
+    version: 0.18.2
+  capabilities:
+  - id: C-cpal-output
+    name: 'Вывод звука через cpal (PulseAudio)'
+    decision: нужно
+    rationale: 'Владелец: «почему я сам не могу по нажатию на кнопку следующий трек
+      переключиться?» — кнопка ведёт в тот же поток вывода, что и автопереход.'
+- id: SRC-008-07
+  phase: интервью
+  kind: capabilities
+  title: 'Анализ сигнала: оценка темпа и энергия (собственный код поверх rustfft)'
+  findings: 'Оценка темпа — собственная (TempoTracker, src/audio/analysis.rs): энергия нижних
+    полос, огибающая переходов и автокорреляция. Замерено на реальных треках владельца
+    (прогон алгоритма из репозитория на PCM из ffmpeg): первая оценка появляется через
+    0,8 с звука (нужно 64 шага по 512 сэмплов, а не «8 секунд» — 8 с это размер истории
+    окна, а не минимум); на «Aglow (Intro)» 88→100 BPM, на «Agony» 147→164 BPM, на
+    «24’s» 108 BPM, на «Аптека» 123→128 BPM. Вывод: оценка есть, но она ползёт на
+    десятки BPM за трек, а энергия держится в диапазоне 0,03…0,19 — отсюда и «фон не
+    подстраивается»: множитель скорости гуляет, а яркость фона (gain = 0,7 + энергия×0,6)
+    меняется на 0,08 — незаметно. FFT считается rustfft 6.4.1.'
+  url: https://docs.rs/rustfft/6.4.1/rustfft/
+  version: 6.4.1
+  currency_evidence: 'rustfft 6.4.1 в Cargo.lock; crates.io: rustfft max_stable_version 6.4.1;
+    docs.rs/rustfft/6.4.1 отдаёт 200; замер сделан алгоритмом из репозитория (src/audio/analysis.rs)
+    на PCM, снятом ffmpeg с треков владельца'
+  topics:
+  - TempoTracker::update — оценка темпа по автокорреляции
+  - TempoTracker::estimate — минимум 64 шага, диапазон 60…190 BPM
+  - TempoTracker::tempo_factor — множитель скорости визуала
+  deprecated_apis: []
+  applies_to:
+  - package: rustfft
+    version: 6.4.1
+  capabilities:
+  - id: C-audio-analysis
+    name: 'Анализ сигнала: FFT, спектр, оценка темпа, энергия'
+    decision: нужно
+    rationale: 'Владелец: «все еще есть недочеты, в виде не подстраивания их под темп
+      и ритм трека» и «печать tempo_bpm и энергии в режиме --play» — без оценки темпа
+      фон реагировать не может.'
+- id: SRC-008-08
+  phase: интервью
+  kind: capabilities
+  title: 'Настройки XDG — состояние свёрнутой панели'
+  findings: 'Состояние панели уже пишется в ~/.config/satoria/settings.json (поле
+    library_collapsed) и переживает перезапуск; значит «сворачивание работает» — это
+    не только кнопка, но и правило: элемент управления должен быть заметен, а состояние
+    — сохраняться. Формат — JSON через serde_json 1.0.157, он уже в зависимостях.'
+  url: https://docs.rs/serde_json/1.0.157/serde_json/
+  version: 1.0.157
+  currency_evidence: 'serde_json 1.0.157 в Cargo.lock; docs.rs/serde_json/1.0.157 отдаёт 200;
+    формат файла настроек сверен с локальным ~/.config/satoria/settings.json и src/settings.rs'
+  topics:
+  - serde_json::Value — чтение и запись настроек
+  - XDG-путь ~/.config/satoria/settings.json
+  deprecated_apis: []
+  applies_to:
+  - package: serde_json
+    version: 1.0.157
+  capabilities:
+  - id: C-settings
+    name: 'Сохранение настроек и состояния (XDG)'
+    decision: нужно
+    rationale: 'Владелец: «нету функции сворачивания слева пункта с альбомами и треками» —
+      состояние свёрнутого вида должно запоминаться, как и остальные настройки.'

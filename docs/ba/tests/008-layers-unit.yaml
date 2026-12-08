@@ -1,0 +1,42 @@
+# Слой unit задачи 008-satoria-polish-2.
+# Каждая запись — один pytest-тест, запускающий точечный тест Rust.
+- id: T008_unit_idle_smooth
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish2.py
+  fn: test_idle_animation_is_smooth
+- id: T008_unit_quality_survives_tick
+  layer: unit
+  covers: [R1, AC2]
+  file: tests/unit/test_polish2.py
+  fn: test_quality_survives_the_apps_own_tick
+- id: T008_unit_disc_turns
+  layer: unit
+  covers: [R2, AC4]
+  file: tests/unit/test_polish2.py
+  fn: test_cover_turns_into_a_disc
+- id: T008_unit_disc_fits
+  layer: unit
+  covers: [R2, AC5]
+  file: tests/unit/test_polish2.py
+  fn: test_cover_fits_the_disc
+- id: T008_unit_ring_icon
+  layer: unit
+  covers: [R3, AC6]
+  file: tests/unit/test_polish2.py
+  fn: test_ring_icon_is_embedded
+- id: T008_unit_next_crosses_album
+  layer: unit
+  covers: [R5, AC8]
+  file: tests/unit/test_polish2.py
+  fn: test_next_track_button_crosses_to_the_next_album
+- id: T008_unit_library_toggle
+  layer: unit
+  covers: [R4, AC7]
+  file: tests/unit/test_polish2.py
+  fn: test_library_toggle_is_noticeable
+- id: T008_unit_tempo_stable
+  layer: unit
+  covers: [R6, R7, AC9]
+  file: tests/unit/test_polish2.py
+  fn: test_tempo_estimate_does_not_drift
