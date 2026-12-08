@@ -196,6 +196,9 @@ fn play(path: &Path, seconds: u32) -> ExitCode {
             })
         })
         .collect();
+    // Темп и энергия: без них нельзя понять, реагирует ли фон на трек
+    // (владелец: «иначе причина "не подстраивается" останется гаданием»).
+    let analysis = engine.analysis();
     let value = json!({
         "path": path.to_string_lossy(),
         "state": engine.state().label(),
@@ -209,6 +212,8 @@ fn play(path: &Path, seconds: u32) -> ExitCode {
         "device_samples": engine.output_samples(),
         "volume": engine.volume(),
         "speed": engine.speed(),
+        "tempo_bpm": analysis.tempo_bpm,
+        "energy": analysis.energy,
     });
     println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
     ExitCode::SUCCESS
