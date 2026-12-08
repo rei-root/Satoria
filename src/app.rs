@@ -139,6 +139,13 @@ pub fn approach(current: f32, target: f32, dt: f32, tau: f32) -> f32 {
 /// Высота полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 
+/// Ширина кнопки сворачивания панели библиотеки, px.
+///
+/// Кнопка тише прежней: уже полосы с рамкой (владелец: «Кнопку для
+/// сворачивания и разворачивания меню с альбомами и треками слева я бы сделал
+/// менее заметной и навязчивой»).
+pub const LIBRARY_TOGGLE_BUTTON_WIDTH: f32 = 18.0;
+
 /// Шаг полосы спектра под полосами, px.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
@@ -167,7 +174,7 @@ pub const FLOOR_BACK_SCALE: f32 = 0.85;
 /// Кнопка не должна наезжать на панель: там полоса прокрутки, и клик уходит
 /// в неё (владелец: «по-прежнему нету функции сворачивания слева»).
 pub fn library_toggle_rect(panel_right: f32, spacing: f32, center_y: f32) -> Rect {
-    let width = LIBRARY_TOGGLE_WIDTH.min(spacing);
+    let width = LIBRARY_TOGGLE_BUTTON_WIDTH.min(spacing);
     Rect::from_center_size(
         Pos2::new(panel_right + spacing * 0.5, center_y),
         Vec2::new(width, LIBRARY_TOGGLE_HEIGHT),
@@ -1402,12 +1409,14 @@ impl SatoriaApp {
         }
     }
 
-    /// Кнопка сворачивания панели библиотеки: полоса с рамкой и шевроном.
+    /// Кнопка сворачивания панели библиотеки: тихая полоска с шевроном.
     ///
-    /// Раньше это был тусклый шеврон 18 px в промежутке между панелью и
-    /// колонкой, и владелец его не находил («по-прежнему нету функции
-    /// сворачивания слева»). Теперь это полоса с фоном, рамкой, ярким
-    /// шевроном и подсказкой — её видно без наведения.
+    /// Раньше это была полоса с фоном, рамкой и ярким шевроном, и она
+    /// спорила с содержимым панели. Теперь кнопка тише: уже, без рамки, с
+    /// едва заметной заливкой и тусклой иконкой; акцент появляется только
+    /// при наведении (владелец: «Кнопку для сворачивания и разворачивания
+    /// меню с альбомами и треками слева я бы сделал менее заметной и
+    /// навязчивой»).
     fn draw_library_toggle(&mut self, ui: &mut Ui, rect: Rect, collapsed: bool) {
         let palette = self.palette;
         let response = ui
@@ -1423,29 +1432,22 @@ impl SatoriaApp {
             });
         let painter = ui.painter();
         let hovered = response.hovered();
+        // Заливка едва заметна: кнопка не должна спорить с содержимым панели.
         painter.rect_filled(
             rect,
-            render::corner(9.0),
-            if hovered {
-                palette.surface
-            } else {
-                palette.surface_alt
-            },
-        );
-        painter.rect_stroke(
-            rect,
-            render::corner(9.0),
-            egui::Stroke::new(
-                1.0,
-                if hovered { palette.accent } else { palette.border },
+            render::corner(8.0),
+            Color32::from_rgba_unmultiplied(
+                palette.surface_alt.r(),
+                palette.surface_alt.g(),
+                palette.surface_alt.b(),
+                if hovered { 120 } else { 45 },
             ),
-            egui::StrokeKind::Inside,
         );
-        let color = if hovered { palette.accent } else { palette.text };
+        let color = if hovered { palette.accent } else { palette.text_muted };
         self.icons.draw(
             painter,
             rect.center(),
-            16.0,
+            14.0,
             if collapsed { Icon::Next } else { Icon::Previous },
             color,
         );
@@ -4590,6 +4592,31 @@ mod tests {
         assert!(settings_visible(false, 0.05), "окно доигрывает до конца");
         assert!(!settings_visible(false, 0.0), "доигранное окно не показывается");
         assert!(settings_visible(true, 1.0), "открытое окно видно");
+    }
+
+    #[test]
+    fn the_library_toggle_is_quiet() {
+        // Кнопка сворачивания панели тише: уже прежней полосы и без рамки,
+        // акцент — только при наведении (владелец: «Кнопку для сворачивания и
+        // разворачивания меню с альбомами и треками слева я бы сделал менее
+        // заметной и навязчивой»).
+        assert!(
+            LIBRARY_TOGGLE_BUTTON_WIDTH < LIBRARY_TOGGLE_WIDTH,
+            "кнопка не стала уже: {LIBRARY_TOGGLE_BUTTON_WIDTH}"
+        );
+        // Кнопка стоит в промежутке между панелью и колонкой и не наезжает на
+        // панель: иначе клик уходит в полосу прокрутки панели.
+        for spacing in [12.0f32, 18.0, 28.0] {
+            let rect = library_toggle_rect(100.0, spacing, 200.0);
+            assert!(
+                rect.left() >= 100.0,
+                "кнопка наехала на панель: {rect:?}"
+            );
+            assert!(
+                rect.right() <= 100.0 + spacing + 0.01,
+                "кнопка наехала на колонку: {rect:?}"
+            );
+        }
     }
 
     #[test]
