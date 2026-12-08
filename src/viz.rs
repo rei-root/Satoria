@@ -124,63 +124,43 @@ pub fn upper_envelope(
     envelope_of(peaks, rect, center, half, true)
 }
 
-/// Сколько точек сигнала усредняется для волны пола.
+/// Сколько точек кривой усредняется для волны пола.
 ///
-/// Волна должна быть плавной, как в референсном видео: усреднение по
-/// пятнадцати точкам (при 240 колонках это примерно 80 px экрана) убирает
-/// дрожь и оставляет широкий холм.
-const WAVE_RIBBON_SMOOTHING: usize = 15;
+/// Волна должна быть плавной и округлой, как в референсном видео: широкое
+/// окно усреднения (при 128 точках кривой это примерно 1/8 ширины экрана)
+/// превращает ряд столбиков в пологий холм.
+pub const WAVE_SMOOTHING: usize = 17;
 
-/// Белая волна пола: контур по размаху сглаженной полосы сигнала.
+/// Белая волна пола: округлый холм по кривой.
 ///
-/// Размах полосы (верхний край минус нижний) отложен от основания: чем
-/// полоса шире, тем выше волна. Из этого получается сплошная белая волна
-/// (владелец: «та что спереди ярко белого цвета со свечением… При этом она
-/// должна быть сплошной»).
-///
-/// Размах усредняется по окну и отсчитывается от лучшего места: иначе тихая
-/// музыка даёт еле заметную полоску, а не волну.
-pub fn wave_ribbon(
-    peaks: &[(f32, f32)],
-    rect: Rect,
-    center: f32,
-    half: f32,
-    baseline: f32,
-    scale: f32,
-) -> Vec<egui::Pos2> {
-    let lower = lower_envelope(peaks, rect, center, half);
-    let upper = upper_envelope(peaks, rect, center, half);
-    let raw: Vec<f32> = lower
-        .iter()
-        .enumerate()
-        .map(|(index, point)| (point.y - upper[index].y).max(0.0))
-        .collect();
-    let widths = smooth_widths(&raw, WAVE_RIBBON_SMOOTHING);
-    let best = widths.iter().cloned().fold(0.0f32, f32::max).max(1e-6);
-    lower
-        .iter()
-        .enumerate()
-        .map(|(index, point)| {
-            let height = (widths[index] / best) * scale * half;
-            egui::Pos2::new(point.x, baseline - height)
-        })
-        .collect()
+/// Кривая сглаживается широким окном: холм выходит пологим и округлым, как в
+/// референсном видео, и сплошным — волна залита цветом (владелец: «та что
+/// спереди ярко белого цвета со свечением… При этом она должна быть
+/// сплошной»).
+pub fn wave_ribbon(points: &[egui::Pos2], smoothing: usize) -> Vec<egui::Pos2> {
+    smooth_curve(points, smoothing)
 }
 
-/// Скользящее среднее по ширине полосы сигнала.
-fn smooth_widths(values: &[f32], window: usize) -> Vec<f32> {
-    if values.is_empty() {
-        return Vec::new();
+/// Сгладить кривую скользящим средним по окну.
+pub fn smooth_curve(points: &[egui::Pos2], window: usize) -> Vec<egui::Pos2> {
+    if points.len() < 3 || window < 2 {
+        return points.to_vec();
     }
-    let window = window.max(1);
-    values
+    let window = window.min(points.len());
+    points
         .iter()
         .enumerate()
         .map(|(index, _)| {
             let start = index.saturating_sub(window / 2);
-            let end = (index + window / 2 + 1).min(values.len());
-            let sum: f32 = values[start..end].iter().sum();
-            sum / (end - start) as f32
+            let end = (index + window / 2 + 1).min(points.len());
+            let mut x = 0.0;
+            let mut y = 0.0;
+            for point in &points[start..end] {
+                x += point.x;
+                y += point.y;
+            }
+            let count = (end - start) as f32;
+            egui::Pos2::new(x / count, y / count)
         })
         .collect()
 }
