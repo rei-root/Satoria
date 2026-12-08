@@ -12,11 +12,18 @@ from conftest import run_binary
 
 
 def test_the_floor_band_is_in_the_source(project_root: Path):
-    """Под плеером есть полоса спектра со свечением (R1, AC1)."""
+    """Под плеером есть полоса спектра со свечением (R1, AC1).
+
+    Имя осталось прежним: слой тестов задачи 009 ссылается на него. Теперь
+    пол — две сплошные волны (владелец: «Нижний аудиовизуализатор должен
+    быть как 2 волны, друг за другом»), и отражения под базовой линией нет:
+    в референсном видео волны лежат на нижней кромке экрана.
+    """
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
     assert "fn draw_floor" in app, "под плеером нет полосы спектра"
     assert "fn floor_rect" in app, "нет раскладки полосы под плеером"
-    assert "FLOOR_REFLECTION" in app, "у полосы нет отражения под базовой линией"
+    assert "pub fn floor_shapes" in app, "пол не собран из фигур — волны не увидеть"
+    assert "FLOOR_BAR_STEP" in app, "нет шага полос под полосой спектра"
 
 
 def test_the_panel_and_the_menu_are_animated(project_root: Path):
