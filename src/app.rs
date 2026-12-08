@@ -146,7 +146,7 @@ pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 /// менее заметной и навязчивой»).
 pub const LIBRARY_TOGGLE_BUTTON_WIDTH: f32 = 18.0;
 
-/// Шаг полосы спектра под полосами, px.
+/// Шаг полосы спектра под плеером, px.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
 /// Шаг импульсов нижней волны, px.
@@ -1443,7 +1443,11 @@ impl SatoriaApp {
                 if hovered { 120 } else { 45 },
             ),
         );
-        let color = if hovered { palette.accent } else { palette.text_muted };
+        let color = if hovered {
+            palette.accent
+        } else {
+            palette.text_muted
+        };
         self.icons.draw(
             painter,
             rect.center(),
@@ -1554,9 +1558,11 @@ impl SatoriaApp {
                         faded.text_muted
                     };
                     if selected {
-                        column
-                            .painter()
-                            .rect_filled(target, render::corner(7.0), faded.surface_alt);
+                        column.painter().rect_filled(
+                            target,
+                            render::corner(7.0),
+                            faded.surface_alt,
+                        );
                     }
                     self.icons.draw(column.painter(), target.center(), 20.0, icon, color);
                     if response.clicked() {
@@ -1599,7 +1605,9 @@ impl SatoriaApp {
                     egui::ScrollArea::vertical()
                         .id_salt("library-albums")
                         .auto_shrink([false, false])
-                        .show(&mut albums_ui, |ui| self.draw_album_list(ui, &albums_palette));
+                        .show(&mut albums_ui, |ui| {
+                            self.draw_album_list(ui, &albums_palette)
+                        });
                 }
                 // Треки развёрнутого альбома: выезжают справа и проявляются.
                 if let Some(name) = self.expanded_album.clone() {
@@ -1777,7 +1785,14 @@ impl SatoriaApp {
     }
 
     /// Блок альбома: обложка, название, исполнитель, число треков.
-    fn album_row(&mut self, ui: &mut Ui, name: &str, artist: &str, count: usize, palette: &Palette) {
+    fn album_row(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        artist: &str,
+        count: usize,
+        palette: &Palette,
+    ) {
         let height = 52.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
