@@ -31,8 +31,35 @@ use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
 
-/// Частота кадров декоративной анимации, когда ничего не играет.
-pub const IDLE_ANIMATION_FPS: f32 = 8.0;
+/// Частота кадров декоративной анимации.
+///
+/// Анимация идёт всегда одинаково: и при воспроизведении, и в простое, и без
+/// движения мыши. Раньше в простое тик был раз в 125 мс (8 Гц), и собственная
+/// редкая перерисовка выглядела для правила качества как «дорогой кадр» —
+/// качество опускалось само по себе (владелец: «если не двигать курсор внутри
+/// окна, анимация будет с очень низким фпс»).
+pub const ANIMATION_FPS: f32 = 30.0;
+
+/// Сколько стоит кадр, после которого качество опускается, с.
+///
+/// Кадр дороже 20 мс — это уже почти треть секунды: 30 кадров в секунду не
+/// выйдет, и картинка станет рваной. Тогда качество и снижается.
+pub const QUALITY_COST_LIMIT: f32 = 0.020;
+
+/// Сколько стоит кадр, ниже которого качество можно поднять, с.
+///
+/// Запас от порога нужен, чтобы качество не «скакало»: подняли — кадр
+/// подорожал — опустили обратно. С запасом переход однонаправленный.
+pub const QUALITY_COST_COMFORT: f32 = 0.010;
+
+/// Сколько замеров стоимости кадра держим в окне.
+pub const QUALITY_WINDOW: usize = 60;
+
+/// Сколько замеров нужно, чтобы решить, какое качество держать.
+pub const QUALITY_SAMPLES: usize = 30;
+
+/// Стоимость кадра дольше этого — не кадр, а заминка системы: её не считаем.
+pub const QUALITY_COST_CEILING: f32 = 0.25;
 
 /// Время сглаживания кадров анализа, с: визуализация идёт без ступенек.
 pub const VIZ_SMOOTHING: f32 = 0.07;
@@ -77,6 +104,91 @@ pub fn tempo_speed(bpm: f32, energy: f32, speed: f32, playing: bool) -> f32 {
     (base * speed).clamp(0.4, 2.2)
 }
 
+/// Счётчик стоимости кадра: окно замеров и правило выбора качества.
+///
+/// Качество выбирается по стоимости кадра, а не по интервалу между кадрами.
+/// Интервал задаёт приложение само (тик анимации), и раньше намеренно редкая
+/// перерисовка выглядела как «дорогой кадр»: качество опускалось само по
+/// себе, и анимация шла низким fps (владелец: «анимация должна быть всегда в
+/// высоком качестве»).
+#[derive(Clone, Debug, Default)]
+pub struct QualityMeter {
+    /// Стоимость последних кадров, с.
+    costs: VecDeque<f32>,
+}
+
+impl QualityMeter {
+    /// Новый счётчик без замеров.
+    pub fn new() -> Self {
+        Self {
+            costs: VecDeque::new(),
+        }
+    }
+
+    /// Отдать кадр: сколько он занял.
+    ///
+    /// Заминки системы (кадр дольше `QUALITY_COST_CEILING`) не считаются: это
+    /// не «дорогой кадр», а случайная задержка.
+    pub fn push(&mut self, cost: f32) {
+        if !(0.0..QUALITY_COST_CEILING).contains(&cost) {
+            return;
+        }
+        self.costs.push_back(cost);
+        while self.costs.len() > QUALITY_WINDOW {
+            self.costs.pop_front();
+        }
+    }
+
+    /// Средняя стоимость кадра в окне, с.
+    pub fn average(&self) -> f32 {
+        if self.costs.is_empty() {
+            return 0.0;
+        }
+        self.costs.iter().sum::<f32>() / self.costs.len() as f32
+    }
+
+    /// Хватает ли замеров, чтобы решить.
+    pub fn ready(&self) -> bool {
+        self.costs.len() >= QUALITY_SAMPLES
+    }
+
+    /// Какое качество держать при такой стоимости кадра.
+    ///
+    /// Качество меняется на одну ступень: иначе частицы исчезают на глазах
+    /// (владелец: «качество не должно меняться на глазах»).
+    pub fn quality(&self, current: Quality) -> Quality {
+        if !self.ready() {
+            return current;
+        }
+        let average = self.average();
+        match current {
+            Quality::High => {
+                if average > QUALITY_COST_LIMIT {
+                    Quality::Medium
+                } else {
+                    Quality::High
+                }
+            }
+            Quality::Medium => {
+                if average > QUALITY_COST_LIMIT {
+                    Quality::Low
+                } else if average < QUALITY_COST_COMFORT {
+                    Quality::High
+                } else {
+                    Quality::Medium
+                }
+            }
+            Quality::Low => {
+                if average < QUALITY_COST_COMFORT {
+                    Quality::Medium
+                } else {
+                    Quality::Low
+                }
+            }
+        }
+    }
+}
+
 /// Что показано в панели библиотеки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryView {
@@ -118,7 +230,8 @@ pub struct SatoriaApp {
     /// Сообщение плеера: живёт в своей зоне и исчезает само.
     notification: Option<Notification>,
     quality: Quality,
-    frame_times: VecDeque<f32>,
+    /// Замеры стоимости кадра: по ним выбирается качество.
+    frame_costs: QualityMeter,
     /// Момент запуска: от него считается фаза анимации.
     started: Instant,
     last_frame: Instant,
@@ -204,7 +317,7 @@ impl SatoriaApp {
             cover_kind: None,
             notification: None,
             quality: Quality::High,
-            frame_times: VecDeque::new(),
+            frame_costs: QualityMeter::new(),
             started: Instant::now(),
             last_frame: Instant::now(),
             last_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
@@ -380,53 +493,19 @@ impl SatoriaApp {
         });
     }
 
-    /// Обновить качество по времени кадра.
+    /// Обновить качество по стоимости кадра.
     ///
-    /// Кадры длиннее четверти секунды — это простой системы, а не просадка:
-    /// такие замеры не должны ронять качество. Просадка должна быть
-    /// устойчивой, а само качество меняется на одну ступень: иначе частицы
-    /// исчезают на глазах (владелец: «качество не должно меняться на глазах»).
-    fn update_quality(&mut self, dt: f32) {
-        if dt > 0.25 {
-            return;
-        }
-        self.frame_times.push_back(dt);
-        while self.frame_times.len() > 60 {
-            self.frame_times.pop_front();
-        }
-        if self.frame_times.len() < 30 {
-            return;
-        }
-        let average = self.frame_times.iter().sum::<f32>() / self.frame_times.len() as f32;
-        let fps = if average > 0.0 { 1.0 / average } else { 60.0 };
-        let next = match self.quality {
-            Quality::High => {
-                if fps < 45.0 {
-                    Quality::Medium
-                } else {
-                    Quality::High
-                }
-            }
-            Quality::Medium => {
-                if fps < 40.0 {
-                    Quality::Low
-                } else if fps >= 54.0 {
-                    Quality::High
-                } else {
-                    Quality::Medium
-                }
-            }
-            Quality::Low => {
-                if fps >= 54.0 {
-                    Quality::Medium
-                } else {
-                    Quality::Low
-                }
-            }
-        };
+    /// Меряется именно стоимость отрисовки, а не интервал между кадрами:
+    /// интервал задаёт приложение само, и редкий тик выглядел бы как
+    /// просадка. Просадка должна быть устойчивой, а само качество меняется на
+    /// одну ступень: иначе частицы исчезают на глазах (владелец: «качество не
+    /// должно меняться на глазах»).
+    fn update_quality(&mut self, cost: f32) {
+        self.frame_costs.push(cost);
+        let next = self.frame_costs.quality(self.quality);
         if next != self.quality {
             self.quality = next;
-            self.frame_times.clear();
+            self.frame_costs = QualityMeter::new();
         }
     }
 
@@ -2231,6 +2310,9 @@ impl SatoriaApp {
 impl eframe::App for SatoriaApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = Instant::now();
+        // Стоимость кадра: сколько заняла отрисовка. Ею меряется качество —
+        // интервал между кадрами задаёт приложение само.
+        let frame_started = now;
         // Реальное время кадра: по нему идёт фаза, поэтому пропущенный кадр
         // не сдвигает картинку.
         let dt = now
@@ -2244,9 +2326,7 @@ impl eframe::App for SatoriaApp {
         if !self.reduce_motion {
             self.motion.advance(dt, self.tempo_factor());
         }
-        self.update_quality(dt);
         self.handle_hotkeys(ui.ctx());
-
         // Кадры анализа приходят пачками: показываем их сглаженно, иначе
         // визуализация идёт ступеньками.
         let current = self.engine.analysis();
@@ -2286,14 +2366,16 @@ impl eframe::App for SatoriaApp {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.draw_main(ui));
 
+        // Стоимость кадра меряется после отрисовки: это время, которое кадр
+        // занял на самом деле, а не интервал между кадрами (интервал задаёт
+        // приложение само, и по нему качество опускалось бы само по себе).
+        self.update_quality(frame_started.elapsed().as_secs_f32());
+
         // Декоративный слой анимируется сам: таймер не зависит от курсора.
-        // При воспроизведении частота кадров берётся из качества, в простое
-        // тик редкий — движение есть, а нагрузка на GPU остаётся небольшой.
-        let fps = if self.engine.state() == PlayerState::Playing {
-            self.quality.target_fps()
-        } else {
-            IDLE_ANIMATION_FPS
-        };
+        // Частота одинакова в простое и при воспроизведении — иначе картинка
+        // «скачет» при движении мыши (владелец: «анимация должна быть всегда
+        // в высоком качестве»).
+        let fps = ANIMATION_FPS.min(self.quality.target_fps());
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         self.save_settings(false);
@@ -2798,8 +2880,53 @@ mod tests {
     }
 
     #[test]
-    fn tempo_speed_is_calm_without_tempo_and_fast_with_it() {
-        // Эмбиент без явного темпа — спокойное движение.
+    fn idle_animation_is_smooth() {
+        // Анимация идёт не реже 30 кадров в секунду — и в простое, и при
+        // воспроизведении: редкий тик выглядел бы как «просадка» (владелец:
+        // «если не двигать курсор внутри окна, анимация будет с очень низким
+        // фпс»).
+        assert!(
+            ANIMATION_FPS >= 30.0,
+            "частота кадров ниже 30: {ANIMATION_FPS}"
+        );
+        // В обычном случае (качество High) тик равен заявленной частоте:
+        // понижать его может только по-настоящему дорогой кадр.
+        let tick = ANIMATION_FPS.min(Quality::High.target_fps());
+        assert!(
+            (tick - ANIMATION_FPS).abs() < f32::EPSILON,
+            "тик в высоком качестве должен быть {ANIMATION_FPS}, а не {tick}"
+        );
+    }
+
+    #[test]
+    fn quality_survives_the_apps_own_tick() {
+        // Медленный тик — это не «дорогой кадр». Качество опускается от
+        // стоимости кадра, а не от интервала между кадрами: иначе приложение
+        // само себя опускало бы (владелец: «анимация должна быть всегда в
+        // высоком качестве»).
+        let mut meter = QualityMeter::new();
+        for _ in 0..QUALITY_SAMPLES {
+            meter.push(0.002);
+        }
+        assert_eq!(meter.quality(Quality::High), Quality::High);
+
+        // Дорогой кадр — другое дело: качество опускается на одну ступень.
+        let mut slow = QualityMeter::new();
+        for _ in 0..QUALITY_SAMPLES {
+            slow.push(0.05);
+        }
+        assert_eq!(slow.quality(Quality::High), Quality::Medium);
+
+        // Заминка системы замером кадра не считается.
+        let mut stall = QualityMeter::new();
+        for _ in 0..QUALITY_SAMPLES {
+            stall.push(1.5);
+        }
+        assert!(!stall.ready(), "заминка не должна попадать в окно замеров");
+    }
+
+    #[test]
+    fn tempo_speed_is_calm_without_tempo_and_fast_with_it() {        // Эмбиент без явного темпа — спокойное движение.
         let calm = tempo_speed(0.0, 0.2, 1.0, true);
         assert!(calm < 0.85, "трек без темпа должен идти спокойно: {calm}");
         assert!(calm > 0.6, "спокойное движение всё же живое: {calm}");
