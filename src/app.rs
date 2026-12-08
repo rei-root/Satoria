@@ -3288,7 +3288,7 @@ impl SatoriaApp {
                 // плавные.
                 ui.multiply_opacity(progress);
                 egui::Frame::new()
-                    .fill(palette.surface)
+                    .fill(palette.surface_on_background())
                     .stroke(Stroke::new(1.0, palette.border))
                     .corner_radius(render::corner(12.0))
                     .inner_margin(egui::Margin::same(14))
