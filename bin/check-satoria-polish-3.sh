@@ -76,6 +76,13 @@ size = Path("target/release/satoria").stat().st_size
 megabytes = size / (1024 * 1024)
 assert megabytes < 15.0, f"релизный бинарь вырос: {megabytes:.1f} МБ"
 print(f"релизный бинарь: {megabytes:.1f} МБ")
+
+# Бинарь должен быть свежее исходников: иначе проверка идёт по старой сборке
+# (так терялся целый час работы).
+newest_source = max(path.stat().st_mtime for path in Path("src").rglob("*.rs"))
+binary = Path("target/release/satoria").stat().st_mtime
+assert binary >= newest_source, "релизный бинарь старше исходников — сборка устарела"
+print("релизный бинарь свежее исходников")
 PY
 ./target/release/satoria --version
 ./target/release/satoria --help >/dev/null
