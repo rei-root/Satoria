@@ -9,7 +9,7 @@ from conftest import cargo_test
 
 
 def test_the_visualizer_fades_to_zero(project_root):
-    """Визуализация гаснет до нуля, а не замирает (R1, AC1)."""
+    """Визуализация гаснет до нуля при конце трека и на паузе (R1, AC1)."""
     cargo_test(project_root, "app::tests::the_visualizer_fades_to_zero")
 
 
@@ -44,5 +44,6 @@ def test_the_accent_pair_follows_the_cover(project_root):
 
 
 def test_the_cover_is_shown_whole_inside_the_disc(project_root):
-    """Видна большая часть обложки, а не маленький кусок (R6, AC7)."""
-    cargo_test(project_root, "app::tests::the_cover_is_shown_whole_inside_the_disc")
+    """Картинка обложки — круг, но срезанный меньше: видна большая часть
+    обложки, а не маленький кусок (R6, AC7)."""
+    cargo_test(project_root, "app::tests::the_cover_is_cropped_less_inside_the_disc")

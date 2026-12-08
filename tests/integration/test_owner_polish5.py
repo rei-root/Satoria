@@ -12,10 +12,15 @@ from conftest import run_binary
 
 
 def test_the_visualizer_rule_is_in_the_source(project_root: Path):
-    """Правило гашения визуализации: сигнала нет — только затухание (R1, AC1)."""
+    """Правило гашения визуализации: сигнала нет — только затухание (R1, AC1).
+
+    Гашение идёт и при конце трека, и на паузе (владелец: «Это и конец трека
+    и пауза»).
+    """
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
     analysis = (project_root / "src" / "audio" / "analysis.rs").read_text(encoding="utf-8")
     assert "pub fn viz_signal_frame" in app, "нет правила: с каким кадром смешивается визуализация"
+    assert "PlayerState::Paused" in app, "гашение не охватывает паузу"
     assert "pub fn silenced" in analysis, "визуализация не гаснет"
 
 
@@ -24,6 +29,7 @@ def test_the_panel_hides_search_and_icons(project_root: Path):
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
     assert "pub fn panel_ease" in app, "нет кривой хода панели"
     assert "pub fn library_header_visible" in app, "нет правила: видны ли поиск и иконки вкладок"
+    assert "LIBRARY_HEADER_MIN_WIDTH" in app, "нет порога ширины, с которого шапка появляется"
 
 
 def test_the_speed_menu_closes_smoothly(project_root: Path):
@@ -60,11 +66,12 @@ def test_the_accent_pair_follows_the_cover(binary: Path, project_root: Path):
 
 
 def test_the_cover_is_shown_whole_inside_the_disc(project_root: Path):
-    """Диск прежнего размера, а обложка видна целиком (R6, AC7)."""
+    """Диск прежнего размера, картинка — круг с меньшим срезом (R6, AC7)."""
     app = (project_root / "src" / "app.rs").read_text(encoding="utf-8")
-    render = (project_root / "src" / "render.rs").read_text(encoding="utf-8")
     assert "pub const COVER_DISC_RATIO: f32 = 0.78" in app, "размер диска изменился"
-    assert "pub fn quad_mesh" in render, "обложка не рисуется прямоугольником внутри диска"
+    assert "disc_mesh" in app, "картинка обложки перестала быть кругом"
+    assert "contain_in_disc_uv" not in app, "картинка обложки всё ещё вписана по диагонали"
+    assert "render::full_uv()" in app, "картинка обложки рисуется не целиком"
 
 
 def test_the_player_still_answers(binary: Path):

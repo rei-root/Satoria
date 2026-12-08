@@ -117,12 +117,12 @@ from pathlib import Path
 
 app = Path("src/app.rs").read_text(encoding="utf-8")
 analysis = Path("src/audio/analysis.rs").read_text(encoding="utf-8")
-# Правило: пока сигнал есть — смешивание с текущим кадром, после остановки
-# кадр пустой, и визуализация только затухает.
+# Правило: пока сигнал есть — смешивание с текущим кадром; сигнала нет
+# (конец трека или пауза) — только затухание до нуля.
 assert "pub fn viz_signal_frame" in app, "нет правила: с каким кадром смешивается визуализация"
-assert "viz_signal_frame" in app, "визуализация не различает «сигнал есть» и «сигнала нет»"
+assert "PlayerState::Paused" in app, "гашение не охватывает паузу — владелец ответил: и конец трека, и пауза"
 assert "pub fn silenced" in analysis, "нет затухания сигнала"
-print("визуализация гаснет до нуля")
+print("визуализация гаснет до нуля и на паузе")
 PY
 
 step "7/14 панель едет плавно, поиск и иконки исчезают сразу"
@@ -132,7 +132,10 @@ from pathlib import Path
 app = Path("src/app.rs").read_text(encoding="utf-8")
 # Ход панели — по времени с фиксированной длительностью, а не экспонентой.
 assert "pub fn panel_ease" in app, "нет кривой хода панели"
+# Шапка (поиск и иконки вкладок): при сворачивании исчезает сразу, при
+# раскрытии появляется по ходу раскрытия.
 assert "pub fn library_header_visible" in app, "нет правила: видны ли поиск и иконки вкладок"
+assert "LIBRARY_HEADER_MIN_WIDTH" in app, "нет порога ширины, с которого шапка появляется"
 print("панель едет плавно, поиск и иконки исчезают сразу")
 PY
 
@@ -162,6 +165,8 @@ PY
 
 step "10/14 акцент интерфейса следует за обложкой"
 python3 - <<'PY'
+import json
+import subprocess
 from pathlib import Path
 
 theme = Path("src/theme.rs").read_text(encoding="utf-8")
@@ -170,7 +175,21 @@ main = Path("src/main.rs").read_text(encoding="utf-8")
 assert "pub fn accent_pair_from_pixels" in theme, "нет пары цветов по обложке"
 assert "self.palette.accent_secondary =" in app, "сопутствующий цвет не меняется вместе с обложкой"
 assert "accent_secondary" in main, "в отчёте --palette нет сопутствующего цвета"
-print("акцент и сопутствующий цвет следуют за обложкой")
+# Акцент должен оставаться читаемым даже на серой обложке: контраст к фону
+# не ниже 3,0 (сейчас на серой обложке выходит 1,69 — акцент почти не виден).
+for fixture in ("cover.png", "plain.png"):
+    result = subprocess.run(
+        ["./target/release/satoria", "--palette", f"tests/fixtures/{fixture}"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f"--palette {fixture} упал: {result.stderr}"
+    report = json.loads(result.stdout)
+    assert "accent_secondary" in report, f"в отчёте по {fixture} нет сопутствующего цвета"
+    contrast = report["accent_contrast_with_background"]
+    assert contrast >= 3.0, f"акцент по обложке {fixture} почти не виден: контраст {contrast:.2f}"
+    print(f"{fixture}: акцент {report['accent']}, контраст {contrast:.2f}")
+print("акцент и сопутствующий цвет следуют за обложкой и остаются читаемыми")
 PY
 
 step "11/14 диск прежнего размера, обложка видна большая часть"
@@ -178,13 +197,15 @@ python3 - <<'PY'
 from pathlib import Path
 
 app = Path("src/app.rs").read_text(encoding="utf-8")
-render = Path("src/render.rs").read_text(encoding="utf-8")
 # Размер диска прежний: COVER_DISC_RATIO не менялся с задачи 008.
 assert "pub const COVER_DISC_RATIO: f32 = 0.78" in app, "размер диска изменился"
-# Картинка обложки — прямоугольник внутри диска, а не круг с срезанными углами.
+# Картинка остаётся кругом, но срез меньше прежнего: в круг натягивается вся
+# текстура, а не её центральный кусок.
+assert "disc_mesh" in app, "картинка обложки перестала быть кругом"
+assert "contain_in_disc_uv" not in app, "картинка обложки всё ещё вписана по диагонали — срез не уменьшен"
+assert "render::full_uv()" in app, "картинка обложки рисуется не целиком"
 assert "disc_radius * COVER_ART_RATIO" in app, "картинка обложки не уменьшена в диске"
-assert "pub fn quad_mesh" in render, "обложка не рисуется прямоугольником внутри диска"
-print("диск прежнего размера, обложка видна целиком")
+print("диск прежнего размера, картинка — круг с меньшим срезом")
 PY
 
 step "12/14 тесты Rust"
