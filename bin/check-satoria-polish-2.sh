@@ -193,30 +193,45 @@ PY
 ./target/release/satoria --help >/dev/null
 
 step "11/12 фон в простое не съедает ядро"
-# Замер в простое: без звука и без библиотеки — только декоративный слой.
-env -u WAYLAND_DISPLAY DISPLAY="${DISPLAY:-:1}" ./target/release/satoria \
-    >/tmp/satoria-oracle-008.log 2>&1 &
-APP_PID=$!
-sleep 8
-if ! kill -0 "$APP_PID" 2>/dev/null; then
-    echo "дисплея нет — замер нагрузки в простое пропущен"
-    wait "$APP_PID" 2>/dev/null || true
-else
-    CPU_START=$(awk '{print $14 + $15}' "/proc/$APP_PID/stat")
+# Замер в простое: без звука — только декоративный слой. Сценарий без
+# библиотеки — базовый; сценарий с библиотекой (если папка с музыкой есть) —
+# тот, в каком приложение живёт у владельца: панель альбомов перерисовывается
+# каждый кадр и стоит втрое дороже пустой.
+measure_idle() {
+    label="$1"
+    shift
+    env -u WAYLAND_DISPLAY DISPLAY="${DISPLAY:-:1}" ./target/release/satoria "$@" \
+        >/tmp/satoria-oracle-008.log 2>&1 &
+    app_pid=$!
+    sleep 8
+    if ! kill -0 "$app_pid" 2>/dev/null; then
+        echo "дисплея нет — замер нагрузки в простое пропущен"
+        wait "$app_pid" 2>/dev/null || true
+        return 0
+    fi
+    cpu_start=$(awk '{print $14 + $15}' "/proc/$app_pid/stat")
     sleep 10
-    CPU_END=$(awk '{print $14 + $15}' "/proc/$APP_PID/stat")
-    kill "$APP_PID" 2>/dev/null || true
-    wait "$APP_PID" 2>/dev/null || true
-    python3 - "$CPU_START" "$CPU_END" <<'PY'
+    cpu_end=$(awk '{print $14 + $15}' "/proc/$app_pid/stat")
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    python3 - "$cpu_start" "$cpu_end" "$label" <<'PY'
 import os
 import sys
 
 start, end = float(sys.argv[1]), float(sys.argv[2])
+label = sys.argv[3]
 ticks = os.sysconf("SC_CLK_TCK")
 used = (end - start) / ticks / 10.0 * 100.0
-assert used < 20.0, f"фон в простое съел {used:.1f}% ядра (потолок 20 %)"
-print(f"фон в простое: {used:.2f}% ядра")
+assert used < 20.0, f"{label}: фон в простое съел {used:.1f}% ядра (потолок 20 %)"
+print(f"{label}: {used:.2f}% ядра")
 PY
+}
+
+measure_idle "фон в простое (без библиотеки)"
+if [ -d "$MUSIC_DIR" ]; then
+    measure_idle "фон в простое (с библиотекой)" "$MUSIC_DIR"
+else
+    echo "папки с музыкой нет ($MUSIC_DIR) — замер с библиотекой пропущен"
 fi
 
 step "12/12 оракулы прошлых задач"
