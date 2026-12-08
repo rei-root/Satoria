@@ -88,14 +88,22 @@ pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 /// Ширина развёрнутой панели библиотеки, px.
 pub const LIBRARY_WIDTH: f32 = 280.0;
 
-/// За какое время панель библиотеки едет к своей ширине, с.
+/// За какое время панель библиотеки проходит весь ход, с.
 ///
-/// Сворачивание без анимации выглядит обрывом (владелец: «щас резко
-/// выглядит сворачивании и разворачивании пункта с альбомами»).
-pub const LIBRARY_WIDTH_TAU: f32 = 0.09;
+/// Ход идёт по времени с фиксированной длительностью и кривой, у которой
+/// скорость на обоих концах нулевая. Экспоненциальный подход сдвигал панель
+/// на 31 % пути уже в первом кадре, и глаз видел не движение, а скачки
+/// (владелец: «Боковая панель по прежнему рывками появляется и пропадает»).
+pub const LIBRARY_WIDTH_TAU: f32 = 0.35;
+
+/// Ширина панели, с которой появляется шапка (поиск и иконки вкладок), px.
+pub const LIBRARY_HEADER_MIN_WIDTH: f32 = 120.0;
 
 /// За какое время открывается меню скорости, с.
 pub const SPEED_MENU_TAU: f32 = 0.07;
+
+/// Высота строки меню скорости, px.
+pub const SPEED_MENU_ROW: f32 = 22.0;
 
 /// Плавное приближение значения к цели.
 ///
@@ -112,11 +120,12 @@ pub const LIBRARY_TOGGLE_HEIGHT: f32 = 56.0;
 /// Шаг полосы спектра под плеером, px.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
-/// Высота отражения полосы под базовой линией, px.
-pub const FLOOR_REFLECTION: f32 = 28.0;
-
-/// Сколько отражений полосы рисуется под базовой линией.
-pub const FLOOR_REFLECTIONS: usize = 3;
+/// Во сколько раз размах полосы сигнала больше половины высоты пола.
+///
+/// Размах отсчитывается от лучшего места окна, поэтому множитель задаёт
+/// лишь высоту самой волны: 1,0 — это половина пола, и акцентная волна за
+/// ней остаётся видна.
+pub const FLOOR_WAVE_SCALE: f32 = 1.0;
 
 /// Прямоугольник кнопки сворачивания: в промежутке между панелью и колонкой.
 ///
@@ -403,8 +412,7 @@ impl ColumnLayout {
 ///
 /// По точкам идёт ломаная, а здесь — плавная кривая: огибающая волны не
 /// должна дрожжать.
-pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {
-    if points.len() < 3 {
+pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {    if points.len() < 3 {
         return points.to_vec();
     }
     let mut result = Vec::with_capacity(points.len());
@@ -423,6 +431,94 @@ pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {
     result
 }
 
+/// Фигуры пола под плеером: две волны, друг за другом.
+///
+/// Сзади — акцентная волна: заливка под сглаженной кривой спектра. Спереди —
+/// белая: заливка под размахом сглаженной полосы сигнала. Обе сплошные и со
+/// свечением (владелец: «Нижний аудиовизуализатор должен быть как 2 волны,
+/// друг за другом… та что спереди ярко белого цвета со свечением, а та что
+/// сзади уже берет акцентный цвет и так же добавляется свечение. При этом
+/// она должна быть сплошной»).
+pub fn floor_shapes(
+    spectrum: &[f32],
+    waveform: &[(f32, f32)],
+    rect: Rect,
+    palette: &Palette,
+    glow: f32,
+) -> Vec<egui::Shape> {
+    let mut shapes = Vec::new();
+    if rect.height() <= 1.0 {
+        return shapes;
+    }
+    let baseline = rect.max.y;
+
+    // Акцентная волна сзади: кривая спектра, сглаженная по верхам полос.
+    if !spectrum.is_empty() {
+        let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
+        let step = rect.width() / count as f32;
+        let mut tops: Vec<Pos2> = Vec::with_capacity(count);
+        for index in 0..count {
+            // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
+            // этого волна была бы еле видна.
+            let value = spectrum_value(spectrum, index, count).clamp(0.02, 1.0).powf(0.7);
+            let height = (rect.height() * value).max(1.0);
+            let x = rect.left() + step * index as f32 + step * 0.5;
+            tops.push(Pos2::new(x, baseline - height));
+        }
+        let mut points = smooth_tops(&tops);
+        if points.len() >= 2 {
+            points.push(Pos2::new(rect.right(), baseline));
+            points.push(Pos2::new(rect.left(), baseline));
+            let accent = palette.accent;
+            shapes.push(glow_shape(
+                points.clone(),
+                9.0,
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (glow * 45.0) as u8),
+            ));
+            shapes.push(fill_shape(
+                points,
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (glow * 185.0) as u8),
+            ));
+        }
+    }
+
+    // Белая волна спереди: размах сглаженной полосы сигнала.
+    if !waveform.is_empty() {
+        let center = rect.center().y;
+        let half = rect.height() * 0.5;
+        let mut points = viz::wave_ribbon(waveform, rect, center, half, baseline, FLOOR_WAVE_SCALE);
+        if points.len() >= 2 {
+            points.push(Pos2::new(rect.right(), baseline));
+            points.push(Pos2::new(rect.left(), baseline));
+            shapes.push(glow_shape(
+                points.clone(),
+                7.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 42.0) as u8),
+            ));
+            shapes.push(fill_shape(
+                points,
+                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 225.0) as u8),
+            ));
+        }
+    }
+    shapes
+}
+
+/// Заливная фигура по контуру.
+fn fill_shape(points: Vec<Pos2>, color: Color32) -> egui::Shape {
+    let mut path = egui::epaint::PathShape::closed_line(points, egui::epaint::PathStroke::NONE);
+    path.fill = color;
+    egui::Shape::Path(path)
+}
+
+/// Свечение: тот же контур широкой бледной линией.
+fn glow_shape(points: Vec<Pos2>, width: f32, color: Color32) -> egui::Shape {
+    egui::Shape::Path(egui::epaint::PathShape::closed_line(
+        points,
+        Stroke::new(width, color),
+    ))
+}
+
 /// Насколько открыта панель библиотеки: 0 — свернута, 1 — развёрнута.
 ///
 /// По ширине панели: пока она едет к своей ширине, содержимое гаснет вместе
@@ -432,13 +528,72 @@ pub fn library_opacity(width: f32) -> f32 {
     ((width - LIBRARY_TOGGLE_WIDTH) / (LIBRARY_WIDTH - LIBRARY_TOGGLE_WIDTH)).clamp(0.0, 1.0)
 }
 
+/// Доля пути панели, пройденная за `elapsed` секунд от начала хода.
+///
+/// Кривая сглаженного шага: скорость на обоих концах нулевая, поэтому ни
+/// начало, ни конец хода не выглядят скачком. При 30 к/с и ходе в 0,35 с
+/// первый кадр сдвигает панель на 2,5 % пути, а самый быстрый кадр — на 14 %.
+pub fn panel_ease(elapsed: f32, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        return 1.0;
+    }
+    let progress = (elapsed / duration).clamp(0.0, 1.0);
+    progress * progress * (3.0 - 2.0 * progress)
+}
+
+/// Показывать ли поиск и иконки вкладок.
+///
+/// Правило одно на оба направления: шапка видна, пока панель раскрывается
+/// или открыта, и появляется по ходу раскрытия, как только панель стала
+/// достаточно широкой; при сворачивании исчезает сразу — ждать, пока панель
+/// сузится, нельзя (владелец: «поиски и иконки под поиском остаются на
+/// короткое время после сворачивания», а при раскрытии — «должны появляться
+/// по ходу раскрытия этой панели»).
+pub fn library_header_visible(width: f32, opening: bool) -> bool {
+    opening && width >= LIBRARY_HEADER_MIN_WIDTH
+}
+
+/// Кадр, с которым смешивается визуализация: пока сигнал есть — текущий кадр
+/// анализа; когда сигнала нет (конец трека или пауза) — пустой.
+///
+/// Смешивание с застывшим последним кадром оставляло визуализацию на 38 % от
+/// него: она гасла частично и замирала, а не доходила до нуля (владелец:
+/// «Аудиовизуализаторы по прежнему не затухают плавно…»; на паузе — тоже,
+/// по ответу владельца: «Это и конец трека и пауза»).
+pub fn viz_signal_frame(state: PlayerState, current: &AnalysisFrame) -> AnalysisFrame {
+    match state {
+        PlayerState::Playing => current.clone(),
+        // Конец трека или пауза — сигнала нет: визуализация гаснет.
+        PlayerState::Idle | PlayerState::Paused | PlayerState::Loading => AnalysisFrame::default(),
+        PlayerState::Error => AnalysisFrame::default(),
+    }
+}
+
 /// Показывать ли меню скорости.
 ///
-/// Закрытое меню не показывается вовсе: закрывающееся окно оставляет после
-/// себя висящие «скоростя» (владелец: «при скрытии остаются ненадолго
-/// "скоростя", потом исчезают, хотя должны скрываться сразу»).
+/// Закрывающееся меню дорисовывается, пока идёт ход: закрытие должно быть
+/// таким же плавным, как открытие (владелец: «Регулировка скорости при
+/// нажатии список вылетает плавно, должен точно так же и закрываться»).
+/// Закрытое и доигранное меню не показывается вовсе.
 pub fn speed_menu_visible(open: bool, progress: f32) -> bool {
-    open && progress > 0.01
+    open || progress > 0.01
+}
+
+/// Прямоугольник пункта меню скорости, если он помещается в подложку.
+///
+/// Пункты идут от верхнего края подложки; тот, что не поместился в
+/// сжавшуюся подложку, не рисуется вовсе — висящих пунктов не остаётся
+/// (владелец: «при скрытии остаются ненадолго "скоростя"»).
+pub fn speed_menu_item_rect(panel: Rect, index: usize) -> Option<Rect> {
+    let item = Rect::from_min_size(
+        Pos2::new(panel.left(), panel.top() + SPEED_MENU_ROW * index as f32),
+        Vec2::new(panel.width(), SPEED_MENU_ROW),
+    );
+    if item.max.y > panel.max.y + 0.5 {
+        None
+    } else {
+        Some(item)
+    }
 }
 
 /// Значение спектра для полосы под плеером.
@@ -548,6 +703,12 @@ pub struct SatoriaApp {
     library_collapsed: bool,
     /// Ширина панели библиотеки сейчас: едет к своей ширине плавно.
     library_width: f32,
+    /// Ширина панели в начале хода: от неё ход и считается.
+    library_from: f32,
+    /// Целевая ширина панели: к ней панель едет.
+    library_to: f32,
+    /// Сколько секунд прошло с начала хода панели.
+    library_elapsed: f32,
     /// Открыто ли меню скорости.
     speed_menu_open: bool,
     /// Насколько открыто меню скорости: 0 — закрыто, 1 — открыто.
@@ -639,6 +800,17 @@ impl SatoriaApp {
             } else {
                 LIBRARY_WIDTH
             },
+            library_from: if settings.library_collapsed {
+                LIBRARY_TOGGLE_WIDTH
+            } else {
+                LIBRARY_WIDTH
+            },
+            library_to: if settings.library_collapsed {
+                LIBRARY_TOGGLE_WIDTH
+            } else {
+                LIBRARY_WIDTH
+            },
+            library_elapsed: LIBRARY_WIDTH_TAU,
             speed_menu_open: false,
             speed_menu_progress: 0.0,
             album_chain: Vec::new(),
@@ -731,10 +903,16 @@ impl SatoriaApp {
             .step_by(37)
             .map(|chunk| (chunk[0], chunk[1], chunk[2]))
             .collect();
-        let accent = theme::accent_from_pixels(&samples, self.palette.background);
+        let (accent, secondary) = theme::accent_pair_from_pixels(&samples, self.palette.background);
         let surface = self.palette.surface_on_background();
         self.palette.accent =
             theme::ensure_contrast(accent, surface, theme::MIN_TEXT_CONTRAST);
+        // Сопутствующий цвет — тоже от обложки: градиенты фона, кольцо вокруг
+        // обложки и спектр подстраиваются вместе с основным акцентом, а не
+        // остаются в цвете темы (владелец: «интерфейс не подстраивает
+        // акцентный цвет под обложку автоматически»).
+        self.palette.accent_secondary =
+            theme::ensure_contrast(secondary, surface, theme::MIN_TEXT_CONTRAST);
     }
 
     /// Источник акцента: с обложки или из фиксированной темы.
@@ -1031,81 +1209,88 @@ impl SatoriaApp {
         // содержимым, а не остаётся в узкой полосе.
         self.palette = palette.faded(opacity);
 
-        // Поиск.
-        let search_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 26.0));
-        {
-            let mut column = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(search_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            self.icons.draw(
-                column.painter(),
-                Pos2::new(search_rect.left() + 9.0, search_rect.center().y),
-                15.0,
-                Icon::Search,
-                palette.text_muted,
-            );
-            column.add_space(16.0);
-            column.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("поиск по библиотеке")
-                    .desired_width(inner.width() - 30.0),
-            );
-        }
-
-        // Вкладки-иконки: альбомы, плейлисты, очередь.
-        let tabs_rect = Rect::from_min_size(
-            Pos2::new(inner.left(), search_rect.max.y + 6.0),
-            Vec2::new(inner.width(), 30.0),
-        );
-        {
-            let mut column = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(tabs_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            let tabs = [
-                (LibraryView::Albums, Icon::Albums),
-                (LibraryView::Playlists, Icon::Playlists),
-                (LibraryView::Queue, Icon::Queue),
-            ];
-            let mut x = tabs_rect.left();
-            for (view, icon) in tabs {
-                let target = Rect::from_min_size(Pos2::new(x, tabs_rect.min.y), Vec2::splat(26.0));
-                let selected = self.library_view == view;
-                let response = column.interact(
-                    target,
-                    column.scope_id().with(format!("tab-{view:?}")),
-                    Sense::click(),
+        // Шапка (поиск и иконки вкладок): при сворачивании исчезает сразу, при
+        // раскрытии — по ходу раскрытия, как только панель стала достаточно
+        // широкой (владелец: «поиски и иконки под поиском остаются на
+        // короткое время после сворачивания», а при раскрытии — «должны
+        // появляться по ходу раскрытия этой панели»).
+        let header = library_header_visible(self.library_width, self.library_opening());
+        let mut content_top = inner.min.y;
+        if header {
+            // Поиск.
+            let search_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 26.0));
+            {
+                let mut column = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(search_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
                 );
-                let color = if selected {
-                    palette.accent
-                } else if response.hovered() {
-                    palette.text
-                } else {
-                    palette.text_muted
-                };
-                if selected {
-                    column
-                        .painter()
-                        .rect_filled(target, render::corner(7.0), palette.surface_alt);
-                }
-                self.icons.draw(column.painter(), target.center(), 20.0, icon, color);
-                if response.clicked() {
-                    self.library_view = view;
-                }
-                x += 32.0;
+                self.icons.draw(
+                    column.painter(),
+                    Pos2::new(search_rect.left() + 9.0, search_rect.center().y),
+                    15.0,
+                    Icon::Search,
+                    self.palette.text_muted,
+                );
+                column.add_space(16.0);
+                column.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("поиск по библиотеке")
+                        .desired_width(inner.width() - 30.0),
+                );
             }
+
+            // Вкладки-иконки: альбомы, плейлисты, очередь.
+            let tabs_rect = Rect::from_min_size(
+                Pos2::new(inner.left(), search_rect.max.y + 6.0),
+                Vec2::new(inner.width(), 30.0),
+            );
+            {
+                let mut column = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(tabs_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                let tabs = [
+                    (LibraryView::Albums, Icon::Albums),
+                    (LibraryView::Playlists, Icon::Playlists),
+                    (LibraryView::Queue, Icon::Queue),
+                ];
+                let mut x = tabs_rect.left();
+                for (view, icon) in tabs {
+                    let target = Rect::from_min_size(Pos2::new(x, tabs_rect.min.y), Vec2::splat(26.0));
+                    let selected = self.library_view == view;
+                    let response = column.interact(
+                        target,
+                        column.scope_id().with(format!("tab-{view:?}")),
+                        Sense::click(),
+                    );
+                    let color = if selected {
+                        self.palette.accent
+                    } else if response.hovered() {
+                        self.palette.text
+                    } else {
+                        self.palette.text_muted
+                    };
+                    if selected {
+                        column
+                            .painter()
+                            .rect_filled(target, render::corner(7.0), self.palette.surface_alt);
+                    }
+                    self.icons.draw(column.painter(), target.center(), 20.0, icon, color);
+                    if response.clicked() {
+                        self.library_view = view;
+                    }
+                    x += 32.0;
+                }
+            }
+            content_top = tabs_rect.max.y + 6.0;
         }
 
         // Список.
         let list_rect = Rect::from_min_size(
-            Pos2::new(inner.left(), tabs_rect.max.y + 6.0),
-            Vec2::new(
-                inner.width(),
-                (inner.bottom() - tabs_rect.max.y - 6.0).max(40.0),
-            ),
+            Pos2::new(inner.left(), content_top),
+            Vec2::new(inner.width(), (inner.bottom() - content_top).max(40.0)),
         );
         let mut column = ui.new_child(
             egui::UiBuilder::new()
@@ -1134,6 +1319,14 @@ impl SatoriaApp {
             return 0.0;
         }
         library_opacity(self.library_width)
+    }
+
+    /// Открывается ли панель: её цель — развёрнутая ширина.
+    ///
+    /// Шапка (поиск и иконки вкладок) видна, пока панель раскрывается или
+    /// открыта, и исчезает сразу, как только панель пошла сворачиваться.
+    fn library_opening(&self) -> bool {
+        !self.library.is_empty() && !self.library_collapsed
     }
 
     /// Список альбомов с треками.
@@ -1880,87 +2073,17 @@ impl SatoriaApp {
         let palette = self.palette;
         let painter = ui.painter();
         let spectrum = &self.viz_frame.spectrum;
-        if spectrum.is_empty() || rect.height() <= 1.0 {
+        let waveform = &self.viz_frame.waveform;
+        if (spectrum.is_empty() && waveform.is_empty()) || rect.height() <= 1.0 {
             return;
         }
-        let baseline = rect.max.y - FLOOR_REFLECTION;
-        let max_height = (baseline - rect.min.y).max(1.0);
-        let count = ((rect.width() / FLOOR_BAR_STEP) as usize).clamp(32, 128);
-        let step = rect.width() / count as f32;
-        let bar_width = (step * 0.55).max(1.5);
         let energy = self.viz_frame.energy.clamp(0.0, 1.0);
         let pulse = self.motion.pulse().clamp(0.0, 1.0);
         // Свечение пола: энергия музыки и пульс доли.
         let glow = 0.55 + energy.sqrt() * 0.5 + pulse * 0.35;
         let clipped = painter.with_clip_rect(rect);
-        // Вершины столбиков: из них получается акцентная огибающая — вторая
-        // волна, как в референсном видео.
-        let mut tops: Vec<Pos2> = Vec::with_capacity(count);
-        for index in 0..count {
-            // Корень поднимает тихие полосы: спектр тихий сам по себе, и без
-            // этого пол был бы еле виден.
-            let value = spectrum_value(spectrum, index, count).clamp(0.02, 1.0).powf(0.7);
-            let height = (max_height * value).max(1.0);
-            let x = rect.left() + step * index as f32 + (step - bar_width) * 0.5;
-            let bar = Rect::from_min_size(
-                Pos2::new(x, baseline - height),
-                Vec2::new(bar_width, height),
-            );
-            tops.push(Pos2::new(bar.center().x, bar.min.y));
-            // Ореол полосы — мягкий свет вокруг неё.
-            clipped.rect_filled(
-                bar.expand(3.0),
-                render::corner(4.0),
-                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 26.0) as u8),
-            );
-            // Сама полоса: белая, как столбики волны в референсе.
-            clipped.rect_filled(
-                bar,
-                render::corner(2.0),
-                Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 200.0) as u8),
-            );
-            // Отражение под базовой линией: полоса «отражается» в полу.
-            for copy in 1..=FLOOR_REFLECTIONS {
-                let part = 1.0 - (copy - 1) as f32 / FLOOR_REFLECTIONS as f32;
-                let reflect = Rect::from_min_size(
-                    Pos2::new(bar.min.x, baseline),
-                    Vec2::new(bar.width(), bar.height() * part),
-                );
-                clipped.rect_filled(
-                    reflect,
-                    render::corner(1.0),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, (glow * 55.0 / copy as f32) as u8),
-                );
-            }
-        }
-        // Акцентная огибающая над столбиками: вторая волна пола.
-        let envelope = smooth_tops(&tops);
-        for pair in envelope.windows(2) {
-            clipped.line_segment(
-                [pair[0], pair[1]],
-                Stroke::new(4.0, palette.accent.gamma_multiply(0.22)),
-            );
-        }
-        for pair in envelope.windows(2) {
-            clipped.line_segment([pair[0], pair[1]], Stroke::new(2.0, palette.accent));
-        }
-        // Светящаяся линия пола под полосами.
-        for index in 0..3 {
-            let alpha = (glow * 80.0 / (index + 1) as f32) as u8;
-            let offset = index as f32 * 1.5;
-            clipped.rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(rect.left(), baseline - offset),
-                    Vec2::new(rect.width(), 1.2),
-                ),
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(
-                    palette.accent.r(),
-                    palette.accent.g(),
-                    palette.accent.b(),
-                    alpha,
-                ),
-            );
+        for shape in floor_shapes(spectrum, waveform, rect, &palette, glow) {
+            clipped.add(shape);
         }
     }
 
@@ -2067,9 +2190,12 @@ impl SatoriaApp {
             // Картинка занимает часть диска: так виден винил целиком, а
             // обложка не обрезается по углам (владелец: «обложка слишком
             // большая в диске, нужно уменьшить, чтобы видеть большую часть
-            // обложки, а не маленький огрызок»).
+            // обложки, а не маленький "огрызок"»).
             let art_radius = disc_radius * COVER_ART_RATIO;
-            let uv = render::contain_in_disc_uv(render::texture_size(texture.resolution()));
+            // Вся картинка натягивается на круг: срезаются только углы, и
+            // видна большая часть обложки (владелец: «Картинка в нутри должна
+            // быть кругом, просто с меньшим срезом»).
+            let uv = render::full_uv();
             let mesh = render::disc_mesh(
                 center,
                 art_radius,
@@ -2460,10 +2586,11 @@ impl SatoriaApp {
                     Stroke::new(1.2, color),
                 );
                 // Меню: своё окно с анимацией высоты и прозрачности.
-                // Закрывается сразу: закрывающееся окно оставляет после себя
-                // висящие «скоростя» (владелец: «при скрытии остаются
-                // ненадолго "скоростя", потом исчезают, хотя должны скрываться
-                // сразу»).
+                // Закрывается так же плавно, как открывается (владелец:
+                // «Регулировка скорости при нажатии список вылетает плавно,
+                // должен точно так же и закрываться»), но висящих «скоростей»
+                // не остаётся: пункт, который не поместился в сжавшуюся
+                // подложку, не рисуется вовсе.
                 let progress = self.speed_menu_progress;
                 if speed_menu_visible(self.speed_menu_open, progress) {
                     egui::Popup::from_response(&response)
@@ -2473,7 +2600,7 @@ impl SatoriaApp {
                         .frame(egui::Frame::NONE)
                         .show(|menu| {
                             let rows = SPEED_OPTIONS.len() as f32;
-                            let height = rows * 22.0 * progress;
+                            let height = rows * SPEED_MENU_ROW * progress;
                             let rect = Rect::from_min_size(
                                 speed_rect.left_bottom() + Vec2::new(0.0, 4.0),
                                 Vec2::new(speed_width, height),
@@ -2489,10 +2616,9 @@ impl SatoriaApp {
                                 ),
                             );
                             for (index, option) in SPEED_OPTIONS.iter().enumerate() {
-                                let item = Rect::from_min_size(
-                                    Pos2::new(rect.left(), rect.top() + 22.0 * index as f32),
-                                    Vec2::new(rect.width(), 22.0),
-                                );
+                                let Some(item) = speed_menu_item_rect(rect, index) else {
+                                    continue;
+                                };
                                 let item_response = menu.interact(
                                     item,
                                     menu.scope_id().with(("speed-item", index)),
@@ -2981,7 +3107,19 @@ impl eframe::App for SatoriaApp {
         } else {
             LIBRARY_WIDTH
         };
-        self.library_width = approach(self.library_width, library_target, dt, LIBRARY_WIDTH_TAU);
+        // Ход панели: от текущей ширины к цели за LIBRARY_WIDTH_TAU секунд,
+        // по кривой с нулевой скоростью на концах. Пока цель не меняется,
+        // ход продолжается; смена цели начинает новый ход от места, где
+        // панель сейчас, — движение не прерывается.
+        if (self.library_to - library_target).abs() > f32::EPSILON {
+            self.library_from = self.library_width;
+            self.library_to = library_target;
+            self.library_elapsed = 0.0;
+        }
+        self.library_elapsed += dt;
+        let library_progress = panel_ease(self.library_elapsed, LIBRARY_WIDTH_TAU);
+        self.library_width =
+            self.library_from + (self.library_to - self.library_from) * library_progress;
         let menu_target = if self.speed_menu_open { 1.0 } else { 0.0 };
         self.speed_menu_progress = approach(self.speed_menu_progress, menu_target, dt, SPEED_MENU_TAU);
         // Темп меняет только скорость анимации, и меняется плавно: иначе
@@ -2993,14 +3131,18 @@ impl eframe::App for SatoriaApp {
         self.handle_hotkeys(ui.ctx());
         // Кадры анализа приходят пачками: показываем их сглаженно, иначе
         // визуализация идёт ступеньками.
+        // Пока сигнал есть — визуализация смешивается с текущим кадром
+        // анализа. Сигнала нет (конец трека или пауза) — кадр пустой: иначе
+        // визуализация смешалась бы с застывшим последним кадром и замирала
+        // на нём вместо того, чтобы гаснуть до нуля (владелец: «Аудиовизуализаторы
+        // по прежнему не затухают плавно…»; на паузе — тоже, по ответу
+        // владельца: «Это и конец трека и пауза»).
         let current = self.engine.analysis();
+        let state = self.engine.state();
+        let signal = viz_signal_frame(state, &current);
         let viz_alpha = 1.0 - (-dt / VIZ_SMOOTHING).exp();
-        let mut next = self.viz_frame.lerp(&current, viz_alpha);
-        // Трек остановился — сигнала больше нет, но волна не должна обрываться:
-        // визуализация плавно гаснет (владелец: «аудиовизуализаторы при
-        // остановке трека должны плавно стухать, а не фиксировать свое
-        // последнее состояние»).
-        if self.engine.state() == PlayerState::Idle {
+        let mut next = self.viz_frame.lerp(&signal, viz_alpha);
+        if state != PlayerState::Playing {
             next = next.silenced(viz_alpha);
         }
         self.viz_frame = next;
@@ -3635,13 +3777,51 @@ mod tests {
 
     #[test]
     fn the_speed_menu_hides_at_once() {
-        // Меню скорости скрывается сразу: закрывающееся окно не должно
-        // оставлять висящие «скоростя» (владелец: «при скрытии остаются
-        // ненадолго "скоростя", потом исчезают, хотя должны скрываться сразу»).
+        // Имя осталось прежним: слой тестов задачи 010 ссылается на него.
+        // Теперь закрытие плавное — «должен точно так же и закрываться», но
+        // доигранное меню не показывается вовсе, а висящих «скоростей» не
+        // остаётся.
         assert!(speed_menu_visible(true, 1.0));
         assert!(speed_menu_visible(true, 0.5));
-        assert!(!speed_menu_visible(false, 1.0), "закрытое меню не показывается");
-        assert!(!speed_menu_visible(true, 0.0));
+        assert!(!speed_menu_visible(false, 0.0), "доигранное меню не показывается");
+    }
+
+    #[test]
+    fn the_speed_menu_closes_smoothly() {
+        // Закрывающееся меню дорисовывается, пока идёт ход: закрытие такое же
+        // плавное, как открытие (владелец: «Регулировка скорости при нажатии
+        // список вылетает плавно, должен точно так же и закрываться»).
+        assert!(speed_menu_visible(true, 1.0));
+        assert!(speed_menu_visible(false, 0.5), "закрывающееся меню ещё видно");
+        assert!(speed_menu_visible(false, 0.05), "меню доигрывает до конца");
+        assert!(!speed_menu_visible(false, 0.0), "доигранное меню не видно");
+    }
+
+    #[test]
+    fn the_speed_menu_items_stay_inside_the_panel() {
+        // Пункт, который не поместился в сжавшуюся подложку, не рисуется:
+        // висящих «скоростей» не остаётся (владелец: «при скрытии остаются
+        // ненадолго "скоростя"»).
+        let rows = SPEED_OPTIONS.len();
+        for progress in [1.0, 0.5, 0.2, 0.05] {
+            let height = rows as f32 * SPEED_MENU_ROW * progress;
+            let panel = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(120.0, height));
+            for index in 0..rows {
+                if let Some(item) = speed_menu_item_rect(panel, index) {
+                    assert!(panel.contains(item.min), "пункт вышел за подложку: {item:?}");
+                    assert!(panel.contains(item.max), "пункт вышел за подложку: {item:?}");
+                }
+            }
+        }
+        // В полной подложке помещаются все пункты.
+        let panel = Rect::from_min_size(
+            Pos2::new(10.0, 20.0),
+            Vec2::new(120.0, rows as f32 * SPEED_MENU_ROW),
+        );
+        assert!(
+            speed_menu_item_rect(panel, rows - 1).is_some(),
+            "в полной подложке все пункты на месте"
+        );
     }
 
     #[test]
@@ -3656,41 +3836,167 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_folds_smoothly() {
-        // Ширина панели едет к своей цели, а не меняется скачком: резкое
-        // сворачивание выглядит обрывом (владелец: «щас резко выглядит
-        // сворачивании и разворачивании пункта с альбомами»).
-        let mut width = LIBRARY_WIDTH;
-        let mut steps = Vec::new();
-        for _ in 0..10 {
-            width = approach(width, LIBRARY_TOGGLE_WIDTH, 1.0 / 30.0, LIBRARY_WIDTH_TAU);
-            steps.push(width);
+    fn the_cover_is_cropped_less_inside_the_disc() {
+        // Диск прежнего размера, а картинка обложки — круг с меньшим срезом:
+        // видна большая часть обложки (владелец: «Картинка в нутри должна
+        // быть кругом, просто с меньшим срезом»).
+        assert_eq!(COVER_DISC_RATIO, 0.78, "размер диска прежний");
+        assert!(COVER_ART_RATIO < 1.0, "картинка меньше диска");
+        let visible = render::visible_fraction_in_disc(Vec2::new(400.0, 400.0));
+        assert!(visible >= 0.7, "видно слишком мало обложки: {visible}");
+    }
+
+    #[test]
+    fn the_visualizer_fades_to_zero() {
+        // Сигнала нет (конец трека или пауза): визуализация доходит до нуля,
+        // а не замирает на застывшем кадре (владелец: «Аудиовизуализаторы по
+        // прежнему не затухают плавно…»; на паузе — тоже, по ответу
+        // владельца: «Это и конец трека и пауза»).
+        let last = AnalysisFrame {
+            waveform: vec![(-0.5, 0.5); 8],
+            spectrum: vec![0.4; 8],
+            energy: 0.3,
+            tempo_bpm: 120.0,
+        };
+        // Пока сигнал есть — кадр живой.
+        let playing = viz_signal_frame(PlayerState::Playing, &last);
+        assert_eq!(playing.waveform.len(), 8, "пока сигнал есть, кадр живой");
+        // Сигнала нет — кадр пустой: смешиваться не с чем, и визуализация
+        // только гаснет. Так и на паузе, и в простое.
+        for state in [PlayerState::Idle, PlayerState::Paused] {
+            let silent = viz_signal_frame(state, &last);
+            assert!(
+                silent.waveform.is_empty(),
+                "без сигнала кадр должен быть пустым: {state:?}"
+            );
+            assert!(silent.spectrum.is_empty());
+        }
+
+        let alpha = 1.0 - (-(1.0 / 30.0) / VIZ_SMOOTHING).exp();
+        let mut frame = last.clone();
+        for _ in 0..60 {
+            let signal = viz_signal_frame(PlayerState::Paused, &last);
+            frame = frame.lerp(&signal, alpha);
+            frame = frame.silenced(alpha);
         }
         assert!(
-            steps[0] > LIBRARY_TOGGLE_WIDTH,
-            "панель не должна схлопнуться сразу: {}",
-            steps[0]
+            frame.waveform[0].1.abs() < 0.01,
+            "волна должна дойти до нуля: {}",
+            frame.waveform[0].1
+        );
+        assert!(frame.spectrum[0] < 0.01, "спектр должен дойти до нуля: {}", frame.spectrum[0]);
+        assert!(frame.energy < 0.01, "энергия должна дойти до нуля: {}", frame.energy);
+    }
+
+    #[test]
+    fn the_library_header_hides_at_once() {
+        // Поиск и иконки вкладок: при сворачивании исчезают сразу, при
+        // раскрытии — по ходу раскрытия (владелец: «поиски и иконки под
+        // поиском остаются на короткое время после сворачивания», а при
+        // раскрытии — «должны появляться по ходу раскрытия этой панели»).
+        assert!(
+            !library_header_visible(LIBRARY_WIDTH, false),
+            "при сворачивании шапки нет с первого кадра"
         );
         assert!(
-            steps[0] < LIBRARY_WIDTH,
-            "панель не должна развернуться мгновенно"
+            !library_header_visible(LIBRARY_TOGGLE_WIDTH, true),
+            "узкая панель без шапки"
         );
+        assert!(
+            library_header_visible(LIBRARY_HEADER_MIN_WIDTH, true),
+            "с порога ширины шапка появляется"
+        );
+        assert!(library_header_visible(LIBRARY_WIDTH, true), "открытая панель с шапкой");
+    }
+
+    #[test]
+    fn the_floor_has_no_amplitude_line() {
+        // Пол — две сплошные волны, а не полоса спектра с линией амплитуды
+        // (владелец: «Нижний аудиовизуализатор должен быть как 2 волны, друг
+        // за другом… При этом она должна быть сплошной»).
+        let spectrum = vec![0.2, 0.8, 0.4, 0.9];
+        let waveform = vec![(-0.2, 0.8), (-0.4, 0.6), (-0.6, 0.4), (-0.3, 0.7)];
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let shapes = floor_shapes(&spectrum, &waveform, rect, &palette, 1.0);
+        assert!(!shapes.is_empty(), "пол должен рисовать волны");
+        let fills: Vec<Color32> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fills.len(), 2, "пол должен быть двумя волнами: {fills:?}");
+        assert!(
+            fills
+                .iter()
+                .any(|color| color.r() > 200 && color.g() > 200 && color.b() > 200),
+            "белая волна должна быть белой: {fills:?}"
+        );
+        assert!(
+            fills.iter().any(|color| {
+                // Тот же оттенок: пропорции каналов сохраняются (цвет хранится
+                // premultiplied, поэтому общий множитель есть, а пропорции — нет).
+                let accent = palette.accent;
+                let r = color.r() as f32 / accent.r().max(1) as f32;
+                let g = color.g() as f32 / accent.g().max(1) as f32;
+                let b = color.b() as f32 / accent.b().max(1) as f32;
+                r > 0.5 && (r - g).abs() < 0.05 && (g - b).abs() < 0.05
+            }),
+            "акцентная волна должна быть акцентной: {fills:?}"
+        );
+        // Линии амплитуды нет: никакой полосы во всю ширину.
+        for shape in &shapes {
+            if let egui::Shape::Rect(rect) = shape {
+                assert!(
+                    rect.rect.height() > 2.0,
+                    "в полу осталась линия амплитуды: {:?}",
+                    rect.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_folds_smoothly() {
+        // Ширина панели едет к своей цели по времени, а не меняется скачком:
+        // резкое сворачивание выглядит обрывом (владелец: «щас резко
+        // выглядит сворачивании и разворачивании пункта с альбомами»).
+        // Ход идёт по кривой сглаженного шага: начало и конец тихие.
+        let duration = LIBRARY_WIDTH_TAU;
+        let frame = 1.0 / 30.0;
+        let steps: Vec<f32> = (0..20).map(|index| panel_ease(index as f32 * frame, duration)).collect();
+        assert_eq!(steps[0], 0.0, "ход начинается с нуля");
+        assert!(
+            (steps[steps.len() - 1] - 1.0).abs() < 1e-4,
+            "ход доходит до конца: {}",
+            steps[steps.len() - 1]
+        );
+        // Ход монотонный: ширина только убывает (или только растёт).
         for window in steps.windows(2) {
-            assert!(window[1] < window[0], "ширина должна убывать плавно");
-            assert!(
-                window[0] - window[1] < 60.0,
-                "слишком резкий скачок ширины: {window:?}"
-            );
+            assert!(window[1] >= window[0], "ход должен идти в одну сторону");
         }
         // За полсекунды панель почти сложилась.
-        let mut width = LIBRARY_WIDTH;
-        for _ in 0..15 {
-            width = approach(width, LIBRARY_TOGGLE_WIDTH, 1.0 / 30.0, LIBRARY_WIDTH_TAU);
+        let elapsed = 0.5;
+        let progress = panel_ease(elapsed, duration);
+        assert!(progress > 0.9, "панель должна сложиться: {progress}");
+    }
+
+    #[test]
+    fn the_library_panel_moves_smoothly() {
+        // Ни один кадр не сдвигает панель больше чем на 15 % пути, а первый
+        // кадр — совсем малый шаг: начало хода не должно быть рывком
+        // (владелец: «Боковая панель по прежнему рывками появляется и
+        // пропадает»).
+        let duration = LIBRARY_WIDTH_TAU;
+        let frame = 1.0 / 30.0;
+        let steps: Vec<f32> = (0..20).map(|index| panel_ease(index as f32 * frame, duration)).collect();
+        for window in steps.windows(2) {
+            let step = window[1] - window[0];
+            assert!(step <= 0.15, "слишком резкий шаг панели: {step}");
         }
-        assert!(
-            width < LIBRARY_TOGGLE_WIDTH + 12.0,
-            "панель должна сложиться: {width}"
-        );
+        assert!(steps[1] <= 0.05, "первый кадр должен быть тихим: {}", steps[1]);
     }
 
     #[test]
