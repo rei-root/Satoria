@@ -76,6 +76,12 @@ pub const TRACK_KNOB_RADIUS: f32 = 4.5;
 /// Варианты скорости воспроизведения в выпадающем списке.
 pub const SPEED_OPTIONS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
+/// Доля диаметра диска, которую занимает картинка обложки.
+///
+/// Картинка меньше самого диска: виден винил целиком, а обложка не
+/// обрезается по углам.
+pub const COVER_ART_RATIO: f32 = 0.68;
+
 /// Ширина полосы с кнопкой сворачивания панели библиотеки, px.
 pub const LIBRARY_TOGGLE_WIDTH: f32 = 26.0;
 
@@ -1951,12 +1957,17 @@ impl SatoriaApp {
         );
 
         if let Some(texture) = &self.cover_texture {
-            // Картинка вписана в круг по диагонали: углы касаются окружности,
-            // и вся обложка видна целиком.
+            // Винил под картинкой: тёмный круг, как у настоящей пластинки.
+            painter.circle_filled(center, disc_radius, palette.surface_alt);
+            // Картинка занимает часть диска: так виден винил целиком, а
+            // обложка не обрезается по углам (владелец: «обложка слишком
+            // большая в диске, нужно уменьшить, чтобы видеть большую часть
+            // обложки, а не маленький огрызок»).
+            let art_radius = disc_radius * COVER_ART_RATIO;
             let uv = render::contain_in_disc_uv(render::texture_size(texture.resolution()));
             let mesh = render::disc_mesh(
                 center,
-                disc_radius,
+                art_radius,
                 disc_rotation(self.phase()),
                 uv,
                 Color32::WHITE,
