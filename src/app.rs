@@ -152,23 +152,30 @@ pub const LIBRARY_TOGGLE_BUTTON_WIDTH: f32 = 18.0;
 /// которой живёт синусоида пола.
 pub const FLOOR_BAR_STEP: f32 = 10.0;
 
-/// Число периодов синусоиды пола.
+/// Число периодов белой синусоиды пола.
 ///
-/// Волна длинная: пара периодов на всю ширину пола (владелец: «плавная линия
-/// волнообразная»).
-pub const FLOOR_SINE_PERIODS: f32 = 2.0;
+/// Волна длинная: три периода на всю ширину пола (владелец: «вот тебе внешний
+/// вид волны»).
+pub const FLOOR_SINE_PERIODS: f32 = 3.0;
 
-/// Угловая частота синусоиды пола, рад.
-const FLOOR_SINE_OMEGA: f32 = std::f32::consts::TAU * FLOOR_SINE_PERIODS;
+/// Число периодов задней синусоиды пола.
+///
+/// У задней волны ритм свой: она то догоняет белую, то отстаёт от неё, и обе
+/// видны (владелец: «задняя синусоида должна быть слегка "смещена" просто что
+/// бы ее видно было»).
+pub const FLOOR_SINE_BACK_PERIODS: f32 = 2.4;
 
-/// Амплитуда синусоиды пола — доля свободной высоты пола.
+/// Толщина линии синусоиды пола, px.
+///
+/// Волна — тонкая нить со свечением, а не широкая лента (владелец: «вот тебе
+/// внешний вид волны»).
+pub const FLOOR_SINE_THICKNESS: f32 = 2.0;
+
+/// Амплитуда синусоиды пола — доля высоты пола.
 ///
 /// Волна идёт по середине пола: и вершина, и провал видны целиком (владелец:
 /// «плавная линия волнообразная»).
-pub const FLOOR_SINE_AMPLITUDE: f32 = 0.42;
-
-/// Толщина ленты синусоиды пола, px.
-pub const FLOOR_SINE_THICKNESS: f32 = 12.0;
+pub const FLOOR_SINE_AMPLITUDE: f32 = 0.40;
 
 /// Сдвиг фаз задней синусоиды, рад.
 ///
@@ -527,30 +534,35 @@ pub fn floor_shapes(
     if level <= 0.01 {
         return shapes;
     }
-    let thickness = FLOOR_SINE_THICKNESS * level;
+    let thickness = FLOOR_SINE_THICKNESS;
     // Волна идёт по середине пола: и вершина, и провал видны целиком.
     let center = rect.center().y;
-    let amplitude = ((rect.height() - thickness).max(1.0) * FLOOR_SINE_AMPLITUDE) * level;
+    let amplitude = rect.height() * FLOOR_SINE_AMPLITUDE * level;
 
-    // Задняя волна — акцентная, смещена по фазе.
+    // Задняя волна — акцентная, свой ритм и сдвиг фазы.
     add_wave(
         &mut shapes,
-        sine_ribbon(rect, center, amplitude, thickness, FLOOR_SINE_BACK_PHASE),
+        sine_ribbon(
+            rect,
+            center,
+            amplitude,
+            thickness,
+            FLOOR_SINE_BACK_PERIODS,
+            FLOOR_SINE_BACK_PHASE,
+        ),
         palette.accent,
         glow,
-        15.0,
     );
     // Передняя волна — белая, поверх. Цвет не меняется вместе с темой.
     add_wave(
         &mut shapes,
-        sine_ribbon(rect, center, amplitude, thickness, 0.0),
+        sine_ribbon(rect, center, amplitude, thickness, FLOOR_SINE_PERIODS, 0.0),
         Color32::from_rgb(
             FLOOR_FRONT_COLOR.0,
             FLOOR_FRONT_COLOR.1,
             FLOOR_FRONT_COLOR.2,
         ),
         glow,
-        13.0,
     );
     shapes
 }
@@ -561,22 +573,24 @@ const SINE_CAP_STEPS: usize = 10;
 /// Лента синусоиды: замкнутый контур с гладкими концами.
 ///
 /// Верхняя и нижняя кромки идут по синусоиде, а концы закрыты полукругом —
-/// острых углов не остаётся (владелец: «углы должны быть гладкими»).
+/// острых углов не остаётся (владелец: «углы должны быть гладкими»). Лента
+/// тонкая: это линия волны, а не широкая полоса.
 fn sine_ribbon(
     rect: Rect,
     center: f32,
     amplitude: f32,
     thickness: f32,
+    periods: f32,
     phase: f32,
 ) -> Vec<Pos2> {
     if rect.width() <= 1.0 || amplitude <= 0.0 || thickness <= 0.0 {
         return Vec::new();
     }
     let radius = thickness * 0.5;
-    let steps = 160usize;
+    let steps = 200usize;
     let wave = |x: f32| -> f32 {
         let t = (x - rect.left()) / rect.width();
-        center - amplitude * (FLOOR_SINE_OMEGA * t + phase).sin()
+        center - amplitude * (std::f32::consts::TAU * periods * t + phase).sin()
     };
     let mut points: Vec<Pos2> = Vec::with_capacity(steps * 2 + 2 * SINE_CAP_STEPS);
     // Верхняя кромка: слева направо.
@@ -613,34 +627,41 @@ fn sine_ribbon(
     viz::wave_ribbon(&points, 3)
 }
 
-/// Слой волны: сплошная заливка и яркое свечение.
+/// Слой волны: тонкая линия и её свечение.
 ///
-/// Заливка сплошная: прозрачности у волны нет (владелец: «обе залиты
-/// сплошным цветом… никакой прозрачности у них быть не должно»). Свечение —
-/// обводка контура: широкая бледная и поуже поярче.
-fn add_wave(
-    shapes: &mut Vec<egui::Shape>,
-    points: Vec<Pos2>,
-    color: Color32,
-    glow: f32,
-    glow_width: f32,
-) {
+/// Линия сплошная: прозрачности у неё нет (владелец: «обе залиты сплошным
+/// цветом… никакой прозрачности у них быть не должно»). Свечение — несколько
+/// обводок всё меньшей ширины: мягкий ореол вокруг линии, а не широкая
+/// полоса (владелец: «с явным свечением»).
+///
+/// Линия рисуется обводкой, а не заливкой: egui заливает очень тонкий
+/// контур неровно — полоса выходит в разы толще линии.
+fn add_wave(shapes: &mut Vec<egui::Shape>, points: Vec<Pos2>, color: Color32, glow: f32) {
     if points.len() < 3 {
         return;
     }
-    // Свечение: ореол вокруг ленты и пояркая линия у самого края.
+    // Ореол: обводки всё уже и всё ярче — свечение сходит к линии.
+    const GLOW_STEPS: [(f32, f32); 6] = [
+        (18.0, 5.0),
+        (13.0, 6.0),
+        (9.0, 8.0),
+        (6.0, 11.0),
+        (4.0, 16.0),
+        (2.5, 24.0),
+    ];
+    for (width, alpha) in GLOW_STEPS {
+        shapes.push(glow_shape(
+            points.clone(),
+            width,
+            with_alpha(color, (glow * alpha) as u8),
+        ));
+    }
+    // Линия волны — сплошным цветом.
     shapes.push(glow_shape(
-        points.clone(),
-        glow_width,
-        with_alpha(color, (glow * 110.0) as u8),
+        points,
+        FLOOR_SINE_THICKNESS,
+        with_alpha(color, 255),
     ));
-    shapes.push(glow_shape(
-        points.clone(),
-        glow_width * 0.45,
-        with_alpha(color, (glow * 180.0) as u8),
-    ));
-    // Слой залит сплошным цветом.
-    shapes.push(fill_shape(points, with_alpha(color, 255)));
 }
 
 /// Цвет с заданной прозрачностью.
@@ -648,14 +669,7 @@ fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-/// Заливная фигура по контуру.
-fn fill_shape(points: Vec<Pos2>, color: Color32) -> egui::Shape {
-    let mut path = egui::epaint::PathShape::closed_line(points, egui::epaint::PathStroke::NONE);
-    path.fill = color;
-    egui::Shape::Path(path)
-}
-
-/// Свечение: контур широкой бледной линией.
+/// Свечение: контур линией заданной ширины и прозрачности.
 fn glow_shape(points: Vec<Pos2>, width: f32, color: Color32) -> egui::Shape {
     egui::Shape::Path(egui::epaint::PathShape::closed_line(
         points,
@@ -4278,16 +4292,38 @@ mod tests {
             && channel(color.b(), wanted.b())
     }
 
-    /// Цвета всех фигур слоя: и заливок, и линий.
+    /// Цвета всех фигур слоя: цвет линий (волна рисуется обводкой).
     fn layer_colors(shapes: &[egui::Shape]) -> Vec<Color32> {
         shapes
             .iter()
             .filter_map(|shape| match shape {
                 egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
-                egui::Shape::Path(path) => Some(path.fill),
+                egui::Shape::Path(path) => match path.stroke.color {
+                    egui::epaint::ColorMode::Solid(color) => Some(color),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect()
+    }
+
+    /// Контуры фигур слоя: волна рисуется обводкой, а не заливкой.
+    fn layer_contours(shapes: &[egui::Shape]) -> Vec<&egui::epaint::PathShape> {
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Path(path) => Some(path),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Цвет обводки фигуры.
+    fn stroke_color(path: &egui::epaint::PathShape) -> Option<Color32> {
+        match path.stroke.color {
+            egui::epaint::ColorMode::Solid(color) => Some(color),
+            _ => None,
+        }
     }
 
     #[test]
@@ -4492,19 +4528,22 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
-        // Волны идут от нижней кромки: лента заметной высоты, а не полоска у
+        // Волны идут от нижней кромки: линия заметной высоты, а не полоска у
         // основания.
-        let tallest = shapes
+        let tallest = layer_contours(&shapes)
             .iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => {
-                    let top = path.points.iter().fold(f32::INFINITY, |acc, p| acc.min(p.y));
-                    let bottom = path.points.iter().fold(f32::NEG_INFINITY, |acc, p| acc.max(p.y));
-                    Some(bottom - top)
-                }
-                _ => None,
+            .map(|path| {
+                let top = path
+                    .points
+                    .iter()
+                    .fold(f32::INFINITY, |acc, point| acc.min(point.y));
+                let bottom = path
+                    .points
+                    .iter()
+                    .fold(f32::NEG_INFINITY, |acc, point| acc.max(point.y));
+                bottom - top
             })
-            .fold(0.0f32, |acc, height| acc.max(height));
+            .fold(0.0f32, f32::max);
         assert!(
             tallest >= rect.height() * 0.25,
             "волна должна идти от основания вверх, а не быть полоской: {tallest}"
@@ -4703,70 +4742,54 @@ mod tests {
 
     #[test]
     fn the_waves_are_two_sines() {
-        // Внизу две синусоиды: передняя — сплошная белая, задняя — сплошная
-        // акцентная, обе со свечением; задняя смещена, чтобы её было видно за
-        // передней (владелец: «сделай его как синусоиду… обе залиты сплошным
-        // цветом… Никакой прозрачности у них быть не должно, углы должны быть
-        // гладкими»).
+        // Внизу две синусоиды: передняя — белая, задняя — акцентная, обе
+        // тонкие линии со свечением; задняя смещена, чтобы её было видно за
+        // передней (владелец: «вот тебе внешний вид волны… розовый цвет здесь
+        // должен брать акцентный, белый остается белым»).
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         let spectrum = vec![0.6; 64];
         let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
         assert!(!shapes.is_empty(), "пол без сигнала не рисуется");
-        // Заливки: обе сплошные — прозрачности нет.
-        let fills: Vec<Color32> = shapes
+        let contours = layer_contours(&shapes);
+        // Линии обеих волн — сплошные: прозрачности нет.
+        let lines: Vec<&egui::epaint::PathShape> = contours
             .iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
-                _ => None,
-            })
+            .copied()
+            .filter(|path| stroke_color(path).map(|color| color.a() == 255).unwrap_or(false))
             .collect();
-        assert_eq!(fills.len(), 2, "внизу две волны: {fills:?}");
-        for fill in &fills {
-            assert_eq!(fill.a(), 255, "волна залита сплошным цветом: {fill:?}");
-        }
+        assert_eq!(lines.len(), 2, "внизу две линии волн: {lines:?}");
         // Передняя — белая, задняя — акцентная.
         let front = Color32::from_rgb(
             FLOOR_FRONT_COLOR.0,
             FLOOR_FRONT_COLOR.1,
             FLOOR_FRONT_COLOR.2,
         );
+        let colors: Vec<Color32> = lines.iter().filter_map(|path| stroke_color(path)).collect();
         assert!(
-            fills.iter().any(|color| color_near(*color, front)),
-            "передней белой волны нет"
+            colors.iter().any(|color| color_near(*color, front)),
+            "передней белой линии нет"
         );
         assert!(
-            fills.iter().any(|color| color_near(*color, palette.accent)),
-            "задней акцентной волны нет"
+            colors.iter().any(|color| color_near(*color, palette.accent)),
+            "задней акцентной линии нет"
         );
-        // Свечение: у каждой волны есть ореол — обводка контура.
-        let glows = shapes
-            .iter()
-            .filter(|shape| {
-                matches!(shape, egui::Shape::Path(path) if path.fill == Color32::TRANSPARENT)
-            })
-            .count();
-        assert!(glows >= 4, "у волн должно быть свечение: {glows}");
+        // Свечение: у каждой волны есть ореол — обводки вокруг линии.
+        let glows = contours.len() - lines.len();
+        assert!(glows >= 8, "у волн должно быть свечение: {glows}");
         // Задняя волна смещена: контуры не совпадают.
-        let outlines: Vec<&egui::epaint::PathShape> = shapes
-            .iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path),
-                _ => None,
-            })
-            .collect();
         assert_ne!(
-            outlines[0].points, outlines[1].points,
+            lines[0].points, lines[1].points,
             "задняя синусоида должна быть смещена"
         );
-        // Концы лент закруглены: у края есть точки дуги, а не угол.
-        for outline in &outlines {
-            let beyond = outline
+        // Концы линий закруглены: у края есть точки дуги, а не угол.
+        for line in &lines {
+            let beyond = line
                 .points
                 .iter()
                 .filter(|point| point.x > rect.right() + 0.5)
                 .count();
-            assert!(beyond > 0, "конец ленты должен быть закруглён");
+            assert!(beyond > 0, "конец линии должен быть закруглён");
         }
     }
 
