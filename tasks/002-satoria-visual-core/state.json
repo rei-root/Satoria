@@ -18,8 +18,8 @@
       "SRC-002-14"
     ]
   },
-  "current_actor": "кодер",
+  "current_actor": "оркестратор",
   "pending_actions": [],
   "schema_version": 1,
-  "state": "код"
+  "state": "финальная_проверка"
 }
