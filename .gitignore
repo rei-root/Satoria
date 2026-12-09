@@ -12,6 +12,10 @@ screen_player.PNG
 satoria-icons/
 satoria-icons (2).zip
 
+# Снимки экрана, сделанные владельцем, — входные данные; в репозитории лежат
+# их копии в docs/screenshots/.
+screenshot/
+
 # Сборка Rust и кэши тестов.
 target/
 __pycache__/
