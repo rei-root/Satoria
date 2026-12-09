@@ -1,0 +1,22 @@
+# Слой integration задачи 018-satoria-readme-v2.
+# Команды и пути из README и CONTRIBUTING.md сверяются с репозиторием.
+- id: T018_int_moved_commands
+  layer: integration
+  covers: [R5, AC4]
+  file: tests/integration/test_readme_v2_repo.py
+  fn: test_readme_does_not_keep_the_moved_commands
+- id: T018_int_contributing_makefile
+  layer: integration
+  covers: [R5, AC4]
+  file: tests/integration/test_readme_v2_repo.py
+  fn: test_contributing_commands_exist_in_makefile
+- id: T018_int_contributing_paths
+  layer: integration
+  covers: [R5, AC4]
+  file: tests/integration/test_readme_v2_repo.py
+  fn: test_contributing_paths_exist
+- id: T018_int_readme_sections
+  layer: integration
+  covers: [R6, AC5]
+  file: tests/integration/test_readme_v2_repo.py
+  fn: test_readme_sections_present

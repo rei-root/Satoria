@@ -1,0 +1,56 @@
+# Исследование фазы «код» задачи 018-satoria-readme-v2: что делать и как.
+#
+# Запись для исполнителя: по каждому пункту — правило и место в файлах.
+- id: SRC-018-05
+  phase: код
+  kind: api
+  title: 'Шапка README и витрина: что GitHub показывает из README'
+  findings: 'Центрирование в README делается HTML-блоком: GitHub вырезает большую
+      часть HTML, но оставляет div с align, img, h1 и p — этого достаточно,
+      чтобы иконка и название встали по центру. Проверено на правилах разметки
+      GitHub: пользовательский HTML в README поддерживается, но теги вроде
+      style и script вырезаются; align="center" на div сохраняется. Поэтому
+      шапка README — это div align="center" с img (assets/icons/Satoria.svg,
+      ширина 180) и h1 с названием Satoria под иконкой; название стоит после
+      картинки, поэтому визуально под ней. Витрина под шапкой — обычная
+      картинка в markdown: ![…](docs/screenshots/satoria_3.webp), она
+      показывается в полную ширину страницы. Снимки лежат в репозитории в
+      формате WebP: оракулы прошлых задач запрещают .png вне assets/icons/png/,
+      а WebP GitHub рисует без вопросов.'
+  url: 'https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams'
+  version: '2026-12-09'
+  currency_evidence: 'Правила разметки GitHub сверены с документацией GitHub
+      (раздел про расширенное форматирование); локально README проверяется
+      тестами слоя unit: блок с align="center", иконка и название под ней,
+      витрина под шапкой.'
+  topics:
+  - README.md
+  - HTML-блок align="center"
+  - assets/icons/Satoria.svg
+  - docs/screenshots
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0
+- id: SRC-018-06
+  phase: код
+  kind: not_applicable
+  title: 'Куда переезжают служебные разделы README'
+  findings: 'Решение владельца: разделы «Проверки» и «Структура репозитория» из
+      README уходят в новый файл CONTRIBUTING.md в корне репозитория, содержимое
+      сохраняется без изменений. В README остаются «Возможности», «Требования»,
+      «Установка», «Сборка из исходников», «Лицензия» и «Скриншоты»
+      (последним — этого требуют проверки задачи 017: последний заголовок
+      README должен быть со скриншотами, а разделы «Возможности», «Сборка»,
+      «Установка» и «Лицензия» — на месте). Ничего внешнего изучать не нужно:
+      команды make берутся из Makefile проекта, пути — из дерева репозитория.'
+  reason: 'Перенос текста внутри репозитория: внешнего API, который нужно
+      изучать на свежесть, тут нет — достаточно правил оракула и содержимого
+      Makefile.'
+  topics:
+  - CONTRIBUTING.md
+  - порядок разделов README
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0

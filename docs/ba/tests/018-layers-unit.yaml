@@ -1,0 +1,32 @@
+# Слой unit задачи 018-satoria-readme-v2.
+# Каждая запись — один pytest-тест, проверяющий переписанный README.
+- id: T018_unit_sections_order
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_readme_v2.py
+  fn: test_readme_sections_are_in_agreed_order
+- id: T018_unit_no_developer_sections
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_readme_v2.py
+  fn: test_readme_has_no_developer_sections
+- id: T018_unit_features_tone
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_readme_v2.py
+  fn: test_readme_features_speak_to_the_user
+- id: T018_unit_showcase
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_readme_v2.py
+  fn: test_readme_has_showcase_under_the_header
+- id: T018_unit_gallery_captions
+  layer: unit
+  covers: [R4, AC5]
+  file: tests/unit/test_readme_v2.py
+  fn: test_readme_shows_every_screenshot_with_a_caption
+- id: T018_unit_contributing
+  layer: unit
+  covers: [R5, AC4]
+  file: tests/unit/test_readme_v2.py
+  fn: test_contributing_holds_the_moved_sections
