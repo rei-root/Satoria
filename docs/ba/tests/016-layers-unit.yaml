@@ -1,0 +1,11 @@
+# Слой unit задачи 016-satoria-polish-10.
+- id: T016_unit_menu
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_polish10.py
+  fn: test_the_speed_menu_closes_on_release
+- id: T016_unit_particles
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish10.py
+  fn: test_the_wave_has_more_particles

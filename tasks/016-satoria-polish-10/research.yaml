@@ -1,0 +1,114 @@
+entries:
+- id: SRC-016-01
+  phase: интервью
+  kind: api
+  title: 'Меню скорости: почему пункт не выбирается'
+  findings: 'Причина в коде: у кнопки скорости стоит Response::clicked_elsewhere —
+    он срабатывает, как только кнопка мыши нажата где угодно, пока указатель не над
+    самой кнопкой. Значит нажатие на пункт меню (меню нарисовано отдельным окном egui::Area)
+    закрывает меню в тот же кадр, и пункт не получает отпускания: Response::clicked()
+    требует и нажатия, и отпускания над тем же виджетом, поэтому выбора не происходит,
+    а скорость не меняется. Правило egui: закрывать меню по отпусканию (pointer any_released)
+    и только если указатель вне меню и вне кнопки — тогда пункт успевает получить
+    отпускание.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Response.html
+  version: 0.38.0
+  currency_evidence: 'Сверено по локальным исходникам egui-0.38.0 (ui.rs: Response::clicked,
+    Response::clicked_elsewhere; context.rs: pointer.any_released) и по собственному
+    коду проекта (src/app.rs: меню скорости); egui 0.38.0 в Cargo.lock, зависимости
+    не меняются'
+  topics:
+  - egui::Response::clicked — нажатие и отпускание над одним виджетом
+  - egui::Response::clicked_elsewhere — нажатие где угодно, кроме виджета
+  - egui::InputState::pointer — any_released для закрытия меню
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  recorded_at: '2026-12-09T10:35:42+00:00'
+- id: SRC-016-02
+  phase: интервью
+  kind: api
+  title: 'Число частичек: сколько стоит рисовать'
+  findings: 'Частички рисуются двумя фигурами на каждую (шлейф и круг), то есть на
+    волну приходится четыре фигуры на частичку. Восемьдесят частичек на волну — это
+    320 фигур на кадр для обеих волн: для egui это мелочь (фон рисует сотни частиц),
+    и нагрузка на процессор не растёт заметно. Новых зависимостей не нужно.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Painter.html
+  version: 0.38.0
+  currency_evidence: 'Собственный код проекта (src/app.rs: wave_particles) и API egui::Shape
+    (egui 0.38.0 в Cargo.lock); зависимости не меняются'
+  topics:
+  - egui::Shape::circle_filled и line_segment — цена частички
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  recorded_at: '2026-12-09T10:35:42+00:00'
+- id: SRC-016-03
+  phase: интервью
+  kind: capabilities
+  title: Возможности, которые нужны правкам
+  findings: Перечислены найденные возможности с решением по каждой. Обе помечены «нужно»
+    — без них замечания владельца не закрываются.
+  url: https://docs.rs/egui/0.38.0/egui/struct.Response.html
+  version: 0.38.0
+  currency_evidence: Возможности — из API egui 0.38.0 (Response, InputState) и собственного
+    кода проекта (app.rs); egui 0.38.0 в Cargo.lock
+  topics:
+  - Возможности платформы, которых хватает для двух замечаний
+  deprecated_apis: []
+  applies_to: []
+  capabilities:
+  - id: C-egui-menu
+    name: Своё окно-меню (egui::Area) с выбором пункта
+    decision: нужно
+    rationale: Пункт меню скорости должен выбираться, а скорость — меняться (пункт
+      1).
+  - id: C-egui-painter
+    name: Рисование интерфейса через egui::Painter своей палитрой
+    decision: нужно
+    rationale: От линий волны идут частички, их должно быть больше (пункт 2).
+  recorded_at: '2026-12-09T10:35:42+00:00'
+- id: SRC-016-04
+  phase: код
+  kind: api
+  title: 'Меню скорости: закрытие по отпусканию, а не по нажатию'
+  findings: 'Меню выбора скорости больше не закрывается по нажатию: у кнопки скорости
+    убран Response::clicked_elsewhere (он срабатывал при нажатии где угодно, включая
+    пункт меню, и пункт не получал отпускания). Закрытие вынесено в правило speed_menu_closes:
+    меню закрывается по отпусканию кнопки мыши и только если указатель отпущен мимо
+    меню и мимо кнопки (владелец: «скорость трека не меняется и в меню выбора не выбирается
+    почему-то»).'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Response.html
+  version: 0.38.0
+  currency_evidence: 'Сверено по локальным исходникам egui-0.38.0 (ui.rs: Response::clicked_elsewhere,
+    pointer.any_released) и по собственному коду проекта (src/app.rs: меню скорости);
+    egui 0.38.0 в Cargo.lock, зависимости не меняются'
+  topics:
+  - egui::Response::clicked — нажатие и отпускание над одним виджетом
+  - egui::InputState::pointer — any_released для закрытия меню
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  recorded_at: '2026-12-09T10:35:46+00:00'
+- id: SRC-016-05
+  phase: код
+  kind: api
+  title: Частичек от линий волны вдвое больше
+  findings: 'Число частичек увеличено вдвое: сорок на волну стало восемьюдесять (владелец:
+    «А еще увеличь число частичек»). Шаг и высота подъёма прежние: волна не должна
+    превратиться в занавесь из точек. Лишней нагрузки на процессор почти нет — на
+    кадр приходится 320 небольших фигур.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Painter.html
+  version: 0.38.0
+  currency_evidence: 'Собственный код проекта (src/app.rs: FLOOR_PARTICLES и wave_particles);
+    egui 0.38.0 в Cargo.lock, зависимости не меняются'
+  topics:
+  - egui::Shape::circle_filled и line_segment — цена частички
+  deprecated_apis: []
+  applies_to:
+  - package: egui
+    version: 0.38.0
+  recorded_at: '2026-12-09T10:35:46+00:00'

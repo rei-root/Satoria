@@ -28,6 +28,8 @@ members:
   depends_on: []
 - task_id: 015-satoria-polish-9
   depends_on: []
+- task_id: 016-satoria-polish-10
+  depends_on: []
 cohesion_decision: связные
 split_into: []
 state: null

@@ -1,0 +1,6 @@
+# Слой e2e задачи 016-satoria-polish-10.
+- id: T016_e2e_oracle
+  layer: e2e
+  covers: [R1, R2, R3, AC1, AC2, AC3]
+  file: tests/e2e/test_satoria_polish10.py
+  fn: test_oracle_script_is_green

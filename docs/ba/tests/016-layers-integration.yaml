@@ -1,0 +1,11 @@
+# Слой integration задачи 016-satoria-polish-10.
+- id: T016_int_menu
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish10.py
+  fn: test_the_speed_menu_item_can_be_chosen
+- id: T016_int_particles
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_owner_polish10.py
+  fn: test_there_are_more_particles
