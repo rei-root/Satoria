@@ -1,0 +1,11 @@
+# Слой unit задачи 015-satoria-polish-9.
+- id: T015_unit_drift
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_polish9.py
+  fn: test_the_wave_drifts_with_time
+- id: T015_unit_particles
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_polish9.py
+  fn: test_the_wave_has_particles

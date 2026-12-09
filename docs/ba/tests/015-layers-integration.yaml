@@ -1,0 +1,11 @@
+# Слой integration задачи 015-satoria-polish-9.
+- id: T015_int_button
+  layer: integration
+  covers: [R1, AC1]
+  file: tests/integration/test_owner_polish9.py
+  fn: test_no_color_button_next_to_the_viz_styles
+- id: T015_int_wave
+  layer: integration
+  covers: [R2, R3, AC2, AC3]
+  file: tests/integration/test_owner_polish9.py
+  fn: test_the_wave_lives
