@@ -1,0 +1,32 @@
+# Слой unit задачи 017-satoria-readme.
+# Каждая запись — один pytest-тест, проверяющий структуру README.
+- id: T017_unit_readme_exists
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_readme.py
+  fn: test_readme_exists
+- id: T017_unit_head
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_readme.py
+  fn: test_readme_starts_with_centered_icon_and_name
+- id: T017_unit_icon_exists
+  layer: unit
+  covers: [R1, AC1]
+  file: tests/unit/test_readme.py
+  fn: test_readme_icon_file_exists
+- id: T017_unit_screenshots_section
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_readme.py
+  fn: test_readme_ends_with_screenshots_section
+- id: T017_unit_screenshots_shown
+  layer: unit
+  covers: [R2, AC2]
+  file: tests/unit/test_readme.py
+  fn: test_readme_shows_every_screenshot
+- id: T017_unit_russian
+  layer: unit
+  covers: [R3, AC3]
+  file: tests/unit/test_readme.py
+  fn: test_readme_is_written_in_russian

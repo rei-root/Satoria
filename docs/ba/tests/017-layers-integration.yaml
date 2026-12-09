@@ -1,0 +1,17 @@
+# Слой integration задачи 017-satoria-readme.
+# Проверки связки README с репозиторием: команды и пути из текста.
+- id: T017_int_makefile_targets
+  layer: integration
+  covers: [R3, R4, AC3]
+  file: tests/integration/test_readme_repo.py
+  fn: test_readme_commands_exist_in_makefile
+- id: T017_int_paths_exist
+  layer: integration
+  covers: [R3, R4, AC3]
+  file: tests/integration/test_readme_repo.py
+  fn: test_readme_paths_exist
+- id: T017_int_sections
+  layer: integration
+  covers: [R3, AC3]
+  file: tests/integration/test_readme_repo.py
+  fn: test_readme_sections_present

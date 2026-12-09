@@ -60,11 +60,11 @@
   covers: [R15, AC7]
   file: tests/unit/test_player.py
   fn: test_quality_reduces_fps_and_particles
-- id: T002_unit_spectrum_bands
+- id: T002_unit_quality_keeps_structure
   layer: unit
-  covers: [R7, R15]
+  covers: [R15]
   file: tests/unit/test_player.py
-  fn: test_spectrum_bands_shrink_with_quality
+  fn: test_quality_does_not_change_the_structure_of_the_visualization
 - id: T002_unit_cli_parsing
   layer: unit
   covers: [R13, R16]

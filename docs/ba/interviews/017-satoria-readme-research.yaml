@@ -1,0 +1,113 @@
+# Изучение документации задачи 017-satoria-readme, фаза «интервью».
+#
+# Что изучено перед интервью: владелец попросил написать README, поставить
+# в его начало иконку плеера с названием по центру и добавить в самый низ
+# раздел со скриншотами из приложения.
+- id: SRC-017-01
+  phase: интервью
+  kind: not_applicable
+  title: 'В репозитории README нет, но Cargo.toml на него ссылается'
+  findings: 'Файла README.md в корне репозитория нет — есть LICENSE, Makefile,
+      Cargo.toml, каталоги assets, bin, docs, src, tests, tasks. При этом
+      Cargo.toml объявляет readme = "README.md": то есть README ожидается, и
+      его отсутствие — пробел. Иконка приложения лежит в assets/icons/Satoria.svg
+      (установочная копия) и в assets/icons/svg/Satoria.svg (исходник пака);
+      обе копии совпадают с файлом владельца satoria-icons/Satoria.svg
+      побайтно, включая подпись C2PA.'
+  reason: 'Источник — файлы самого репозитория: здесь важно состояние
+      рабочей копии на момент задачи, а не свежесть внешней документации.'
+
+  url: 'file://Cargo.toml'
+  currency_evidence: 'Проверено в рабочей копии после слияния задачи 016:
+      git ls-files README.md — пусто; grep readme Cargo.toml — readme = "README.md";
+      cmp assets/icons/Satoria.svg satoria-icons/Satoria.svg — совпадают.'
+  topics:
+  - README.md
+  - Cargo.toml readme
+  - assets/icons/Satoria.svg
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0
+- id: SRC-017-02
+  phase: интервью
+  kind: not_applicable
+  title: 'Скриншоты владельца: что и сколько'
+  findings: 'В папке /home/sato/Документы/Satoria/screenshot/ шесть снимков
+      satoria_1.png … satoria_6.png, все 1920×1080, суммарно около 4,6 МБ.
+      Содержание по порядку: пустое состояние («Ничего не играет»), панель
+      библиотеки с открытым окном настроек, воспроизведение альбома с обложкой
+      в виниле и акцентом с обложки, режим «Спектр» с панелью библиотеки,
+      альбомный вид с винилом и розовым акцентом, полноэкранный альбомный вид
+      с двумя перекрещивающимися синусоидами. Папка лежит вне репозитория и
+      в gitignore не внесена: файлы нужно копировать внутрь репозитория, иначе
+      картинки в README не отрисуются на GitHub.'
+  reason: 'Снимки лежат локально у владельца; внешней документации
+      по ним нет и не требуется.'
+
+  url: 'file:///home/sato/Документы/Satoria/screenshot/'
+  currency_evidence: 'identify на всех шести файлах: 1920x1080; ls -la: 516963 …
+      886992 байт; состояние папки проверено 2026-12-09.'
+  topics:
+  - скриншоты
+  - docs/screenshots
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0
+- id: SRC-017-03
+  phase: интервью
+  kind: not_applicable
+  title: 'Что умеет плеер — чтобы README не обещал лишнего'
+  findings: 'По коду и по снимкам: библиотека с альбомами, исполнителями,
+      плейлистами, поиском, очередью и повтором; три стиля визуализации
+      (осциллограмма, спектр, пульс) и пара синусоидных волн внизу; акцентный
+      цвет с обложки, из темы, из готовой палитры или вручную; обложки из
+      встроенных в файл и из папки альбома; скорость воспроизведения 0,5×…2,0×;
+      полноэкранный режим; состояние переживает перезапуск (XDG-конфиг);
+      командная строка без графики (--info, --palette, --scan, --version,
+      --help); форматы mp3, flac, ogg, m4a, wav. Не реализовано и в README не
+      упоминается: системный трей, MPRIS2, горячие клавиши (задача 004
+      остановилась на спецификации).'
+  reason: 'Возможности выведены из кода и из снимков приложения, а не из
+      внешнего API: исследовать тут нечего.'
+
+  url: 'file://src/app.rs'
+  currency_evidence: 'Проверено по коду: grep -rni "mpris|tray|лоток" src/ — пусто;
+      SPEED_OPTIONS в src/app.rs: 0,5…2,0; справка satoria --help в src/cli.rs;
+      список зависимостей в Cargo.toml (eframe, egui, winit, cpal, symphonia,
+      rustfft, ignore, serde_json, rfd, image).'
+  topics:
+  - возможности плеера
+  - командная строка
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0
+- id: SRC-017-04
+  phase: интервью
+  kind: not_applicable
+  title: 'Сборка и установка: команды для README'
+  findings: 'Makefile даёт готовые команды: make release (релизная сборка),
+      make test (cargo test --all-targets), make install-user (установка в
+      ~/.local без прав root), sudo make install PREFIX=/usr/local (системный
+      префикс), make icons (пересборка растра иконок, нужен ImageMagick).
+      Установка кладёт три файла: бинарь, assets/Satoria.desktop и
+      assets/icons/Satoria.svg. Требования к системе по коду и Cargo.toml:
+      Linux, X11 или Wayland (eframe 0.38 с features x11 и wayland), вывод
+      через PulseAudio (cpal 0.18 с backend pulseaudio — PipeWire даёт его
+      через pipewire-pulse), Rust 2021 edition.'
+  reason: 'Команды сборки и установки взяты из Makefile проекта — внешнего
+      API по ним нет.'
+
+  url: 'file://Makefile'
+  currency_evidence: 'Makefile в рабочей копии на коммите 4d301ce; зависимости и
+      features сверены с Cargo.toml.'
+  topics:
+  - make release
+  - make install-user
+  - sudo make install
+  deprecated_apis: []
+  applies_to:
+  - package: satoria
+    version: 0.1.0
