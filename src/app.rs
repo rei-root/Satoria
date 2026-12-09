@@ -951,6 +951,16 @@ pub fn album_slide_offsets(progress: f32, width: f32) -> (f32, f32) {
     (-width * progress, width * (1.0 - progress))
 }
 
+/// Закрывать ли меню скорости по отпусканию кнопки мыши.
+///
+/// Меню закрывается только если указатель отпущен мимо меню и мимо кнопки.
+/// По нажатию закрывать нельзя: пункт не успевает получить отпускания, и
+/// выбор не срабатывает (владелец: «скорость трека не меняется и в меню
+/// выбора не выбирается почему-то»).
+pub fn speed_menu_closes(released: bool, pointer: Pos2, menu: Rect, button: Rect) -> bool {
+    released && !menu.contains(pointer) && !button.contains(pointer)
+}
+
 /// Прямоугольник пункта меню скорости, если он помещается в подложку.
 ///
 /// Пункты идут от верхнего края подложки; тот, что не поместился в
@@ -3033,9 +3043,6 @@ impl SatoriaApp {
                 if response.clicked() {
                     self.speed_menu_open = !self.speed_menu_open;
                 }
-                if response.clicked_elsewhere() {
-                    self.speed_menu_open = false;
-                }
                 let palette = self.palette;
                 let text = format!("скорость {:.2}×", speed);
                 let font = FontId { size: 12.0, family: FontFamily::Proportional };
@@ -3082,7 +3089,7 @@ impl SatoriaApp {
                     // должно открываться сразу (владелец: «При разворачивании
                     // списка со скоростью 2.00x Появляется с задержкой, а
                     // должен плавно»).
-                    let menu_response = egui::Area::new(ui.scope_id().with("speed-menu"))
+                    egui::Area::new(ui.scope_id().with("speed-menu"))
                         .order(egui::Order::Middle)
                         .anchor(egui::Align2::LEFT_TOP, Vec2::ZERO)
                         .fixed_pos(speed_rect.left_bottom() + Vec2::new(0.0, 4.0))
@@ -3155,15 +3162,22 @@ impl SatoriaApp {
                                 }
                             }
                         });
-                    // Меню закрывается нажатием мимо него — у своего окна
-                    // такого поведения нет, поэтому оно здесь.
-                    if ui.input(|input| input.pointer.any_pressed()) {
-                        let pointer = ui.input(|input| input.pointer.hover_pos()).unwrap_or(Pos2::ZERO);
-                        if !menu_response.response.rect.contains(pointer)
-                            && !speed_rect.contains(pointer)
-                        {
-                            self.speed_menu_open = false;
-                        }
+                    // Меню закрывается по отпусканию кнопки мыши и только если
+                    // указатель отпущен мимо меню и мимо кнопки. По нажатию
+                    // закрывать нельзя: пункт не успевает получить отпускания,
+                    // и выбор не срабатывает (владелец: «скорость трека не
+                    // меняется и в меню выбора не выбирается почему-то»).
+                    let released = ui.input(|input| input.pointer.any_released());
+                    let pointer = ui.input(|input| input.pointer.hover_pos()).unwrap_or(Pos2::ZERO);
+                    let menu_rect = Rect::from_min_size(
+                        speed_rect.left_bottom() + Vec2::new(0.0, 4.0),
+                        Vec2::new(
+                            speed_width,
+                            SPEED_OPTIONS.len() as f32 * SPEED_MENU_ROW,
+                        ),
+                    );
+                    if speed_menu_closes(released, pointer, menu_rect, speed_rect) {
+                        self.speed_menu_open = false;
                     }
                 }
             }
@@ -4895,6 +4909,46 @@ mod tests {
         assert!(
             floor_shapes(&[], rect, &palette, 1.4, 0.0).is_empty(),
             "без сигнала волн быть не должно даже при сильном свечении"
+        );
+    }
+
+    #[test]
+    fn the_speed_menu_closes_on_release() {
+        // Меню скорости закрывается по отпусканию и только если указатель
+        // вне меню и вне кнопки: по нажатию закрывать нельзя, иначе пункт не
+        // получит отпускания и выбор не сработает (владелец: «скорость трека
+        // не меняется и в меню выбора не выбирается почему-то»).
+        let menu = Rect::from_min_size(Pos2::new(100.0, 200.0), Vec2::new(80.0, 140.0));
+        let button = Rect::from_min_size(Pos2::new(100.0, 160.0), Vec2::new(80.0, 24.0));
+        // Нажатие мимо меню ничего не закрывает: пункт должен получить
+        // отпускания.
+        assert!(
+            !speed_menu_closes(true, Pos2::new(120.0, 250.0), menu, button),
+            "отпускание над пунктом не должно закрывать меню"
+        );
+        assert!(
+            !speed_menu_closes(true, Pos2::new(120.0, 170.0), menu, button),
+            "отпускание над кнопкой не должно закрывать меню"
+        );
+        // Отпускание мино�� меню и кнопки — закрывает.
+        assert!(
+            speed_menu_closes(true, Pos2::new(20.0, 250.0), menu, button),
+            "отпускание мимо меню должно закрывать его"
+        );
+        // Пока кнопка не отпущена — не закрываем ничего.
+        assert!(
+            !speed_menu_closes(false, Pos2::new(20.0, 250.0), menu, button),
+            "нажатие мимо меню не должно закрывать его"
+        );
+    }
+
+    #[test]
+    fn the_wave_has_more_particles() {
+        // Частичек от линий волны вдвое больше прежнего (владелец: «А еще
+        // увеличь число частичек»).
+        assert!(
+            FLOOR_PARTICLES >= 80,
+            "частичек мало: {FLOOR_PARTICLES}"
         );
     }
 
