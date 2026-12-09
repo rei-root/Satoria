@@ -184,7 +184,7 @@ pub const FLOOR_SINE_AMPLITUDE: f32 = 0.40;
 pub const FLOOR_SINE_DRIFT: f32 = 0.32;
 
 /// Частичек от линий волны.
-pub const FLOOR_PARTICLES: usize = 40;
+pub const FLOOR_PARTICLES: usize = 80;
 
 /// Подъём частички от линии волны, px.
 pub const FLOOR_PARTICLE_RISE: f32 = 30.0;
