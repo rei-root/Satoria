@@ -177,6 +177,18 @@ pub const FLOOR_SINE_THICKNESS: f32 = 2.0;
 /// «плавная линия волнообразная»).
 pub const FLOOR_SINE_AMPLITUDE: f32 = 0.40;
 
+/// Скорость плывущей волны, рад в секунду.
+///
+/// Волна слегка плывёт: её рисунок едет по времени, а не стоит на месте
+/// (владелец: «чтобы волны слешка немножечко плыли»).
+pub const FLOOR_SINE_DRIFT: f32 = 0.32;
+
+/// Частичек от линий волны.
+pub const FLOOR_PARTICLES: usize = 40;
+
+/// Подъём частички от линии волны, px.
+pub const FLOOR_PARTICLE_RISE: f32 = 30.0;
+
 /// Сдвиг фаз задней синусоиды, рад.
 ///
 /// Задняя волна слегка смещена, поэтому её видно за передней (владелец:
@@ -510,11 +522,16 @@ pub fn smooth_tops(points: &[Pos2]) -> Vec<Pos2> {    if points.len() < 3 {
 /// Задняя волна слегка смещена по фазе, поэтому её видно за передней
 /// (владелец: «задняя синусоида должна быть слегка "смещена" просто что бы ее
 /// видно было»).
+///
+/// Волна плывёт: рисунок едет по времени, а от линий идут частички (владелец:
+/// «чтобы волны слечка немножечко плыли, что бы от линий шли частички или
+/// мягкие шейфа цвета»).
 pub fn floor_shapes(
     spectrum: &[f32],
     rect: Rect,
     palette: &Palette,
     glow: f32,
+    time: f32,
 ) -> Vec<egui::Shape> {
     let mut shapes = Vec::new();
     if rect.height() <= 1.0 || spectrum.is_empty() {
@@ -538,8 +555,11 @@ pub fn floor_shapes(
     // Волна идёт по середине пола: и вершина, и провал видны целиком.
     let center = rect.center().y;
     let amplitude = rect.height() * FLOOR_SINE_AMPLITUDE * level;
+    // Ход волны: рисунок едет по времени.
+    let drift = time * FLOOR_SINE_DRIFT;
 
     // Задняя волна — акцентная, свой ритм и сдвиг фазы.
+    let back_phase = drift + FLOOR_SINE_BACK_PHASE;
     add_wave(
         &mut shapes,
         sine_ribbon(
@@ -548,23 +568,105 @@ pub fn floor_shapes(
             amplitude,
             thickness,
             FLOOR_SINE_BACK_PERIODS,
-            FLOOR_SINE_BACK_PHASE,
+            back_phase,
         ),
         palette.accent,
         glow,
     );
+    wave_particles(
+        &mut shapes,
+        rect,
+        center,
+        amplitude,
+        FLOOR_SINE_BACK_PERIODS,
+        back_phase,
+        palette.accent,
+        glow,
+        time,
+    );
     // Передняя волна — белая, поверх. Цвет не меняется вместе с темой.
+    let front_color = Color32::from_rgb(
+        FLOOR_FRONT_COLOR.0,
+        FLOOR_FRONT_COLOR.1,
+        FLOOR_FRONT_COLOR.2,
+    );
     add_wave(
         &mut shapes,
-        sine_ribbon(rect, center, amplitude, thickness, FLOOR_SINE_PERIODS, 0.0),
-        Color32::from_rgb(
-            FLOOR_FRONT_COLOR.0,
-            FLOOR_FRONT_COLOR.1,
-            FLOOR_FRONT_COLOR.2,
-        ),
+        sine_ribbon(rect, center, amplitude, thickness, FLOOR_SINE_PERIODS, drift),
+        front_color,
         glow,
     );
+    wave_particles(
+        &mut shapes,
+        rect,
+        center,
+ amplitude,
+        FLOOR_SINE_PERIODS,
+        drift,
+        front_color,
+        glow,
+        time,
+    );
     shapes
+}
+
+/// Частички от линий волны: короткие шлейфы вверх и круглые искры на их
+/// концах.
+///
+/// От линии идут мягкие шлейфы цвета — волна выглядит живой, а не просто
+/// нарисованной (владелец: «чтобы от линий шли частички или мягкие шейфа
+/// цвета»). Положение частичек считается от той же фазы, что и волна, — они
+/// идут вместе с ней.
+#[allow(clippy::too_many_arguments)]
+fn wave_particles(
+    shapes: &mut Vec<egui::Shape>,
+    rect: Rect,
+    center: f32,
+    amplitude: f32,
+    periods: f32,
+    phase: f32,
+    color: Color32,
+    glow: f32,
+    time: f32,
+) {
+    let (r, g, b) = (color.r(), color.g(), color.b());
+    for index in 0..FLOOR_PARTICLES {
+        // У каждой частички свой цикл: она поднимается от линии и гаснет.
+        let life = (time * 0.22 + index as f32 * 0.618_034).fract();
+        // И своё место на линии: частички едут вместе с волной.
+        let u = (index as f32 / FLOOR_PARTICLES as f32 + time * 0.05).fract();
+        let x = rect.left() + rect.width() * u;
+        let y = sine_value(rect, center, amplitude, periods, phase, x);
+        let rise = life * FLOOR_PARTICLE_RISE;
+        let fade = (1.0 - life) * (1.0 - life);
+        // Шлейф: от линии к частичке.
+        shapes.push(egui::Shape::line_segment(
+            [Pos2::new(x, y), Pos2::new(x, y - rise)],
+            Stroke::new(
+                2.0,
+                Color32::from_rgba_unmultiplied(r, g, b, (fade * 130.0 * glow) as u8),
+            ),
+        ));
+        // И сама частичка на конце шлейфа.
+        shapes.push(egui::Shape::circle_filled(
+            Pos2::new(x, y - rise),
+            2.0,
+            Color32::from_rgba_unmultiplied(r, g, b, (fade * 255.0 * glow) as u8),
+        ));
+    }
+}
+
+/// Высота синусоиды в точке `x`.
+fn sine_value(
+    rect: Rect,
+    center: f32,
+    amplitude: f32,
+    periods: f32,
+    phase: f32,
+    x: f32,
+) -> f32 {
+    let t = (x - rect.left()) / rect.width();
+    center - amplitude * (std::f32::consts::TAU * periods * t + phase).sin()
 }
 
 /// Шагов полукруга на конце ленты синусоиды.
@@ -588,10 +690,7 @@ fn sine_ribbon(
     }
     let radius = thickness * 0.5;
     let steps = 200usize;
-    let wave = |x: f32| -> f32 {
-        let t = (x - rect.left()) / rect.width();
-        center - amplitude * (std::f32::consts::TAU * periods * t + phase).sin()
-    };
+    let wave = |x: f32| sine_value(rect, center, amplitude, periods, phase, x);
     let mut points: Vec<Pos2> = Vec::with_capacity(steps * 2 + 2 * SINE_CAP_STEPS);
     // Верхняя кромка: слева направо.
     for index in 0..=steps {
@@ -2470,7 +2569,7 @@ impl SatoriaApp {
         // Свечение пола: энергия музыки и пульс доли.
         let glow = 0.55 + energy.sqrt() * 0.5 + pulse * 0.35;
         let clipped = painter.with_clip_rect(rect);
-        for shape in floor_shapes(spectrum, rect, &palette, glow) {
+        for shape in floor_shapes(spectrum, rect, &palette, glow, self.elapsed()) {
             clipped.add(shape);
         }
     }
@@ -4516,7 +4615,7 @@ mod tests {
             .collect();
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
-        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0, 0.0);
         // Волны идут от нижней кромки: линия заметной высоты, а не полоска у
         // основания.
         let tallest = layer_contours(&shapes)
@@ -4738,7 +4837,7 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         let spectrum = vec![0.6; 64];
-        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0, 0.0);
         assert!(!shapes.is_empty(), "пол без сигнала не рисуется");
         let contours = layer_contours(&shapes);
         // Линии обеих волн — сплошные: прозрачности нет.
@@ -4790,13 +4889,46 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
         assert!(
-            floor_shapes(&[], rect, &palette, 1.0).is_empty(),
+            floor_shapes(&[], rect, &palette, 1.0, 0.0).is_empty(),
             "без сигнала волн быть не должно"
         );
         assert!(
-            floor_shapes(&[], rect, &palette, 1.4).is_empty(),
+            floor_shapes(&[], rect, &palette, 1.4, 0.0).is_empty(),
             "без сигнала волн быть не должно даже при сильном свечении"
         );
+    }
+
+    #[test]
+    fn the_wave_drifts_with_time() {
+        // Волна плывёт: её рисунок едет по времени, а не стоит на месте
+        // (владелец: «чтобы волны слешка немножечко плыли»).
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let spectrum = vec![0.6; 64];
+        let before = floor_shapes(&spectrum, rect, &palette, 1.0, 0.0);
+        let after = floor_shapes(&spectrum, rect, &palette, 1.0, 3.0);
+        assert!(!before.is_empty() && !after.is_empty(), "волна должна рисоваться");
+        assert_ne!(before, after, "волна должна двигаться со временем");
+    }
+
+    #[test]
+    fn the_wave_has_particles() {
+        // От линий волн идут частички и мягкие шлейфы цвета (владелец: «чтобы
+        // от линий шли частички или мягкие шейфа цвета»).
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 120.0));
+        let palette = Palette::for_theme(ThemeKind::Neon);
+        let spectrum = vec![0.6; 64];
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0, 0.0);
+        let particles = shapes
+            .iter()
+            .filter(|shape| matches!(shape, egui::Shape::Circle { .. }))
+            .count();
+        assert!(particles > 0, "от линий должны идти частички: {particles}");
+        let trails = shapes
+            .iter()
+            .filter(|shape| matches!(shape, egui::Shape::LineSegment { .. }))
+            .count();
+        assert!(trails > 0, "от линий должны идти шлейфы: {trails}");
     }
 
     #[test]
@@ -4876,7 +5008,7 @@ mod tests {
         let spectrum = vec![0.2, 0.8, 0.4, 0.9];
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 120.0));
         let palette = Palette::for_theme(ThemeKind::Neon);
-        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0);
+        let shapes = floor_shapes(&spectrum, rect, &palette, 1.0, 0.0);
         assert!(!shapes.is_empty(), "пол должен рисовать волны");
         // Слои: акцентный и белая линия спереди.
         let colors: Vec<Color32> = layer_colors(&shapes);
