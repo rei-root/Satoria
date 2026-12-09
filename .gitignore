@@ -7,6 +7,11 @@ screen_player.PNG
 # Видео-пример из поручения владельца — тоже входные данные.
 *.mp4
 
+# Пак иконок владельца — входные данные; в репозитории лежит его копия
+# в assets/icons/svg/Satoria.svg.
+satoria-icons/
+satoria-icons (2).zip
+
 # Сборка Rust и кэши тестов.
 target/
 __pycache__/
