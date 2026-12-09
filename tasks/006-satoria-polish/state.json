@@ -9,8 +9,8 @@
       "SRC-006-05"
     ]
   },
-  "current_actor": "кодер",
+  "current_actor": "оркестратор",
   "pending_actions": [],
   "schema_version": 1,
-  "state": "код"
+  "state": "финальная_проверка"
 }
