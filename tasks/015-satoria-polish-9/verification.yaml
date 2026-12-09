@@ -1,0 +1,53 @@
+task_id: 015-satoria-polish-9
+ts: '2026-12-09T10:23:43+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  - R1
+  - R2
+  - R3
+  - R4
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T015_e2e_oracle
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_polish9.py::test_the_wave_drifts_with_time
+  - tests/unit/test_polish9.py::test_the_wave_has_particles
+  - tests/integration/test_owner_polish9.py::test_no_color_button_next_to_the_viz_styles
+  - tests/integration/test_owner_polish9.py::test_the_wave_lives
+  - tests/e2e/test_satoria_polish9.py::test_oracle_script_is_green
+  stdout_tail: '.....                                                                    [100%]
+
+    5 passed in 1004.98s (0:16:44)
+
+    '
+  passed: 5
+combined: accepted
