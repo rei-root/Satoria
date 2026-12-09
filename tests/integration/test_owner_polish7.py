@@ -27,7 +27,7 @@ def test_the_waves_follow_the_specification(project_root: Path):
     viz = (project_root / "src" / "viz.rs").read_text(encoding="utf-8")
     assert "pub fn floor_shapes" in app, "нет фигур пола"
     assert "pub fn wave_ribbon" in viz, "нет волны из сглаженной кривой"
-    assert "FLOOR_IMPULSE_STEP" in app, "нет плотных тонких импульсов"
+    assert "FLOOR_SINE_PERIODS" in app, "нет синусоиды пола"
     assert "0xF5, 0xF0, 0xFA" in app, "передняя линия не холодный почти белый"
     assert "fn add_wave" in app, "волны не строятся слоями"
     assert "fn glow_shape" in app, "у волн нет свечения"

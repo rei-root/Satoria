@@ -13,9 +13,9 @@ def test_the_panel_clips_its_content(project_root):
     cargo_test(project_root, "app::tests::the_panel_clips_its_content")
 
 
-def test_the_waves_are_thin_impulses(project_root):
+def test_the_waves_are_two_sines(project_root):
     """Внизу два слоя из тонких импульсов по спецификации (R2, AC2)."""
-    cargo_test(project_root, "app::tests::the_waves_are_thin_impulses")
+    cargo_test(project_root, "app::tests::the_waves_are_two_sines")
 
 
 def test_the_waves_vanish_without_signal(project_root):

@@ -8,7 +8,7 @@
   layer: unit
   covers: [R2, AC2]
   file: tests/unit/test_polish7.py
-  fn: test_the_waves_are_thin_impulses
+  fn: test_the_waves_are_two_sines
 - id: T013_unit_waves_zero
   layer: unit
   covers: [R2, AC2]
