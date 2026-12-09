@@ -1,0 +1,11 @@
+# Слой integration задачи 014-satoria-polish-8.
+- id: T014_int_sines
+  layer: integration
+  covers: [R1, R2, AC1, AC2, AC3]
+  file: tests/integration/test_owner_polish8.py
+  fn: test_the_waves_are_sines
+- id: T014_int_zero
+  layer: integration
+  covers: [R3, AC4]
+  file: tests/integration/test_owner_polish8.py
+  fn: test_the_waves_fall_to_zero_without_signal

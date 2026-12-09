@@ -1,0 +1,11 @@
+# Слой unit задачи 014-satoria-polish-8.
+- id: T014_unit_sines
+  layer: unit
+  covers: [R1, R2, AC1, AC2, AC3]
+  file: tests/unit/test_polish8.py
+  fn: test_the_waves_are_two_sines
+- id: T014_unit_zero
+  layer: unit
+  covers: [R3, AC4]
+  file: tests/unit/test_polish8.py
+  fn: test_the_waves_vanish_without_signal
