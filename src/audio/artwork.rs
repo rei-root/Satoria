@@ -302,6 +302,8 @@ mod tests {
         file
     }
 
+    /// Записать временный файл. Имя должно быть своим у каждого теста:
+    /// тесты идут параллельно, и общий файл они затирают друг другу.
     fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("satoria-artwork-{name}"));
         let mut file = File::create(&path).expect("файл должен создаваться");
@@ -321,7 +323,7 @@ mod tests {
     #[test]
     fn mp4_picture_is_found() {
         let picture = vec![0xFF, 0xD8, 0xFF, 0xE0, 7, 7, 7];
-        let path = write_temp("cover.m4a", &mp4_with_picture(&picture));
+        let path = write_temp("picture.m4a", &mp4_with_picture(&picture));
         let found = embedded_artwork(&path).expect("обложка должна найтись");
         assert_eq!(found, picture);
         let _ = std::fs::remove_file(&path);
@@ -341,7 +343,7 @@ mod tests {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/cover.jpg");
         let picture = std::fs::read(&fixture).expect("фикстура должна читаться");
-        let path = write_temp("cover.m4a", &mp4_with_picture(&picture));
+        let path = write_temp("decodable-cover.m4a", &mp4_with_picture(&picture));
         let found = embedded_artwork(&path).expect("обложка должна найтись");
         assert_eq!(found, picture);
         let decoded = crate::cover::decode_rgba(&found).expect("обложка должна декодироваться");
