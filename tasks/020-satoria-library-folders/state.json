@@ -3,7 +3,11 @@
     "last_layer": "e2e",
     "research_ids": [
       "SRC-020-01",
-      "SRC-020-02"
+      "SRC-020-02",
+      "SRC-020-05",
+      "SRC-020-06",
+      "SRC-020-07",
+      "SRC-020-08"
     ]
   },
   "current_actor": "тестописатель",
