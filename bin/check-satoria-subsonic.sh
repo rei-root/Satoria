@@ -71,12 +71,23 @@ start_mock() {
 subsonic() {
     local action="$1"
     shift
-    ./target/release/satoria \
-        --subsonic "http://127.0.0.1:$MOCK_PORT" \
-        --user "$MOCK_USER" \
-        --password "$MOCK_PASSWORD" \
-        --action "$action" \
-        "$@"
+    local output errors
+    errors="$(mktemp)"
+    # stdout — это JSON ответа, stderr — предупреждения и сообщения об
+    # ошибке; смешивать их нельзя, JSON разбирается не на месте.
+    if ! output="$(./target/release/satoria \
+            --subsonic "http://127.0.0.1:$MOCK_PORT" \
+            --user "$MOCK_USER" \
+            --password "$MOCK_PASSWORD" \
+            --action "$action" \
+            "$@" 2>"$errors")"; then
+        printf 'обращение к серверу не удалось: %s\n' "$(cat "$errors")" >&2
+        rm -f "$errors"
+        return 1
+    fi
+    cat "$errors" >&2
+    rm -f "$errors"
+    printf '%s' "$output"
 }
 
 mock_state() {
