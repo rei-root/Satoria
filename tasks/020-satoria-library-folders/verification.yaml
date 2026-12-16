@@ -1,0 +1,92 @@
+task_id: 020-satoria-library-folders
+ts: '2026-12-16T20:07:08+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+  - id: AC5
+    verified: true
+  - id: AC6
+    verified: true
+  - id: AC7
+    verified: true
+  - id: AC8
+    verified: true
+  - id: AC9
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC6
+  - AC7
+  - AC8
+  - AC9
+  - R1
+  - R10
+  - R11
+  - R12
+  - R2
+  - R3
+  - R4
+  - R5
+  - R6
+  - R7
+  - R8
+  - R9
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T020_e2e_oracle
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_library_folders.py::test_same_named_albums_stay_in_their_folders
+  - tests/unit/test_library_folders.py::test_subfolders_are_listed_with_their_albums
+  - tests/unit/test_library_folders.py::test_tracks_in_folder_root_form_their_own_group
+  - tests/unit/test_library_folders.py::test_subfolder_tracks_are_scanned_and_hidden_folders_are_skipped
+  - tests/unit/test_library_folders.py::test_nested_added_folder_does_not_duplicate_tracks
+  - tests/unit/test_library_folders.py::test_folder_list_counts_its_tracks
+  - tests/unit/test_library_folders.py::test_rescan_replaces_folder_contents
+  - tests/unit/test_library_folders.py::test_removed_folder_leaves_no_tracks
+  - tests/unit/test_library_folders.py::test_removed_folder_tracks_leave_playlists_and_queue
+  - tests/unit/test_library_folders.py::test_library_survives_save_and_load
+  - tests/unit/test_library_folders.py::test_search_reports_the_folder
+  - tests/unit/test_library_folders.py::test_broken_file_does_not_stop_folder_scan
+  - tests/unit/test_library_folders.py::test_view_switcher_offers_folders_and_all_albums
+  - tests/unit/test_library_folders.py::test_folder_list_offers_rescan_and_remove
+  - tests/unit/test_library_folders.py::test_library_is_loaded_and_rescanned_on_start
+  - tests/unit/test_library.py::test_scan_can_run_in_background_thread
+  - tests/integration/test_library_folders_cli.py::test_scan_two_folders_keeps_albums_apart
+  - tests/integration/test_library_folders_cli.py::test_scan_reports_folder_tree
+  - tests/integration/test_library_folders_cli.py::test_scan_nested_folder_has_no_duplicates
+  - tests/integration/test_library_folders_cli.py::test_scan_keeps_broken_file_out_of_folder_tree
+  - tests/e2e/test_library_folders_oracle.py::test_library_folders_oracle_is_green
+  stdout_tail: '.....................                                                    [100%]
+
+    21 passed in 26.86s
+
+    '
+  passed: 21
+combined: accepted
