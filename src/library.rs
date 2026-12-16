@@ -6,7 +6,7 @@
 //! управление папками и сохранение индекса.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -49,6 +49,13 @@ pub struct Track {
     pub artwork_bytes: Option<Vec<u8>>,
     /// Путь к файлу обложки рядом с альбомом.
     pub artwork_path: Option<PathBuf>,
+    /// Время изменения файла, секунды с начала эпохи.
+    ///
+    /// По нему пересканирование понимает, что файл не менялся: метаданные
+    /// читаются заново только для изменившихся файлов.
+    pub modified: Option<u64>,
+    /// Размер файла, байты.
+    pub size: u64,
 }
 
 impl Track {
@@ -80,6 +87,8 @@ impl Track {
             artwork: None,
             artwork_bytes: None,
             artwork_path: None,
+            modified: None,
+            size: 0,
         }
     }
 
@@ -317,13 +326,22 @@ impl Library {
 
     /// Пересканировать добавленную папку: заменить её треки свежими.
     ///
+    /// Метаданные файлов, которые не менялись, берутся из прошлого
+    /// сканирования: пересканирование не читает теги заново.
+    ///
     /// Возвращает число треков папки после пересканирования.
     pub fn rescan_folder(&mut self, folder: &Path) -> Result<usize, String> {
         let Some(existing) = find_folder(&self.folders, folder) else {
             return Err(format!("папка не добавлена: {}", folder.display()));
         };
+        let cache: HashMap<PathBuf, Track> = self
+            .tracks
+            .iter()
+            .filter(|track| track.folder == existing)
+            .map(|track| (track.path.clone(), track.clone()))
+            .collect();
         let mut scanned = Library::new();
-        scan_folder(&existing, &mut scanned)?;
+        scan_folder_with(&existing, &mut scanned, Some(&cache))?;
         let mut known: HashSet<PathBuf> = self
             .tracks
             .iter()
@@ -367,6 +385,24 @@ impl Library {
         self.rebuild();
         removed
     }
+}
+
+/// Известный трек для файла, который не менялся.
+///
+/// Возвращается, если файл тот же и не менялся с прошлого сканирования.
+fn cached_track(path: &Path, cache: Option<&HashMap<PathBuf, Track>>) -> Option<Track> {
+    let cache = cache?;
+    let previous = cache.get(path)?;
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_secs());
+    if previous.modified != modified || previous.size != meta.len() {
+        return None;
+    }
+    Some(previous.clone())
 }
 
 /// Название альбома трека: без тега — «Без альбома».
@@ -481,6 +517,20 @@ fn error_path(error: &ignore::Error) -> Option<&Path> {
 /// Сканирование устойчиво к проблемам: файл без прав и битый файл
 /// пропускаются с записью в `skipped`, а не роняют разбор.
 pub fn scan_folder(folder: &Path, library: &mut Library) -> Result<(), String> {
+    scan_folder_with(folder, library, None)
+}
+
+/// Просканировать папку, переиспользуя известные метаданные.
+///
+/// `cache` — треки, прочитанные ранее: если файл не менялся (то же время
+/// изменения и тот же размер), его метаданные не читаются заново. Без этого
+/// пересканирование библиотеки в несколько сотен треков читает теги всех
+/// файлов заново и нагружает процессор.
+pub fn scan_folder_with(
+    folder: &Path,
+    library: &mut Library,
+    cache: Option<&HashMap<PathBuf, Track>>,
+) -> Result<(), String> {
     if !folder.is_dir() {
         return Err(format!("папка не найдена: {}", folder.display()));
     }
@@ -505,6 +555,14 @@ pub fn scan_folder(folder: &Path, library: &mut Library) -> Result<(), String> {
             continue;
         }
         if !is_audio(path) {
+            continue;
+        }
+        // Файл не менялся — метаданные известны из прошлого раза.
+        if let Some(track) = cached_track(path, cache) {
+            let mut track = track;
+            track.folder = folder.to_path_buf();
+            track.subfolder = subfolder_of(path, folder);
+            library.tracks.push(track);
             continue;
         }
         match read_track(path) {
@@ -549,6 +607,14 @@ pub fn read_track(path: &Path) -> Result<Track, String> {
     let resolution = cover::resolve(info.artwork.clone(), album_dir.as_deref());
     track.artwork = Some(resolution.kind);
     track.artwork_path = resolution.path.clone();
+    if let Ok(meta) = std::fs::metadata(path) {
+        track.size = meta.len();
+        track.modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_secs());
+    }
     track.artwork_bytes = match resolution.kind {
         CoverKind::Embedded => resolution.bytes.clone(),
         _ => None,
@@ -601,6 +667,8 @@ pub fn save(library: &Library, path: &Path) -> Result<(), String> {
                 "duration_seconds": track.duration.as_secs_f64(),
                 "artwork": track.artwork.map(CoverKind::name),
                 "artwork_path": track.artwork_path.as_ref().map(|path| path.to_string_lossy()),
+                "modified": track.modified,
+                "size": track.size,
             }))
             .collect::<Vec<_>>(),
     });
@@ -668,6 +736,8 @@ pub fn load(path: &Path) -> Library {
                 .get("artwork_path")
                 .and_then(Value::as_str)
                 .map(PathBuf::from);
+            track.modified = item.get("modified").and_then(Value::as_u64);
+            track.size = item.get("size").and_then(Value::as_u64).unwrap_or(0);
             // Папка трека всегда есть в списке папок: иначе трек не попадёт
             // в дерево.
             if !library.folders.contains(&track.folder) {

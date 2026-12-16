@@ -1122,7 +1122,7 @@ pub struct AlbumRow {
     pub artist: String,
     /// Число треков в альбоме.
     pub count: usize,
-    /// Где лежит альбом: папка и подпапка.
+    /// Где лежит альбом: папка и подпапка. Пусто — в дереве папка видна и так.
     pub place: String,
     /// Обложка альбома — обложка его первого трека.
     pub cover: Option<CoverSource>,
@@ -2080,9 +2080,15 @@ impl SatoriaApp {
         }
         match self.albums_mode {
             AlbumsMode::All => {
-                for row in self.album_rows.clone() {
-                    self.album_row(ui, &row, palette);
+                // Список перемещается наружу на время отрисовки: рисование
+                // строки меняет состояние панели, а список лежит в ней же.
+                // Копировать его каждый кадр — значит перекладывать названия
+                // альбомов тридцать раз в секунду.
+                let rows = std::mem::take(&mut self.album_rows);
+                for row in &rows {
+                    self.album_row(ui, row, palette);
                 }
+                self.album_rows = rows;
             }
             AlbumsMode::ByFolders => self.draw_folder_tree(ui, palette),
         }
@@ -2113,19 +2119,26 @@ impl SatoriaApp {
         self.library
             .matching_albums(&self.rows_search)
             .into_iter()
-            .filter_map(|key| self.album_row_of(&key))
+            .filter_map(|key| self.album_row_of(&key, true))
             .collect()
     }
 
     /// Данные строки альбома: то, что панели нужно нарисовать.
-    fn album_row_of(&self, key: &AlbumKey) -> Option<AlbumRow> {
+    ///
+    /// `place` — подпись папки: в общем списке она нужна, чтобы отличать
+    /// одноимённые альбомы, а в дереве папка и так видна над альбомом.
+    fn album_row_of(&self, key: &AlbumKey, place: bool) -> Option<AlbumRow> {
         let album = self.library.albums.get(key)?;
         Some(AlbumRow {
             key: key.clone(),
             name: album.name.clone(),
             artist: album.artist.clone(),
             count: album.tracks.len(),
-            place: folder_label(&key.folder, &key.subfolder),
+            place: if place {
+                folder_label(&key.folder, &key.subfolder)
+            } else {
+                String::new()
+            },
             cover: album.tracks.first().map(cover_source),
         })
     }
@@ -2149,7 +2162,7 @@ impl SatoriaApp {
                     subfolder
                         .albums
                         .iter()
-                        .filter_map(|key| self.album_row_of(key))
+                        .filter_map(|key| self.album_row_of(key, false))
                         .map(TreeRow::Album),
                 );
             }
@@ -2159,19 +2172,21 @@ impl SatoriaApp {
 
     /// Дерево: добавленная папка → её подпапки → альбомы.
     fn draw_folder_tree(&mut self, ui: &mut Ui, palette: &Palette) {
-        // Строки копируются: рисование строки меняет состояние панели, а
-        // список лежит в самой панели.
-        for row in self.tree_rows.clone() {
+        // Список перемещается наружу на время отрисовки: рисование строки
+        // меняет состояние панели, а список лежит в ней же.
+        let rows = std::mem::take(&mut self.tree_rows);
+        for row in &rows {
             match row {
                 TreeRow::Folder {
                     path,
                     tracks,
                     collapsed,
-                } => self.folder_row(ui, &path, tracks, collapsed, palette),
-                TreeRow::Subfolder(path) => self.subfolder_row(ui, &path, palette),
-                TreeRow::Album(row) => self.album_row(ui, &row, palette),
+                } => self.folder_row(ui, path, *tracks, *collapsed, palette),
+                TreeRow::Subfolder(path) => self.subfolder_row(ui, path, palette),
+                TreeRow::Album(row) => self.album_row(ui, row, palette),
             }
         }
+        self.tree_rows = rows;
     }
 
     /// Заголовок папки в дереве: название, число треков, свернуть или развернуть.
@@ -2262,7 +2277,7 @@ impl SatoriaApp {
 
     /// Результаты поиска: альбомы и треки из всех папок, у каждого видна папка.
     fn draw_search_results(&mut self, ui: &mut Ui, palette: &Palette) {
-        let albums = self.album_rows.clone();
+        let albums = std::mem::take(&mut self.album_rows);
         let tracks: Vec<Track> = self
             .library
             .search(&self.search)
@@ -2277,9 +2292,10 @@ impl SatoriaApp {
             );
             return;
         }
-        for row in albums {
-            self.album_row(ui, &row, palette);
+        for row in &albums {
+            self.album_row(ui, row, palette);
         }
+        self.album_rows = albums;
         for track in tracks {
             self.track_row(ui, &track, false, false, true, palette);
         }
@@ -2508,11 +2524,13 @@ impl SatoriaApp {
         }
 
         let count_text = format!("{count} {}", plural_tracks(count));
-        let subtitle = if artist.is_empty() {
-            format!("{count_text} · {place}")
-        } else {
-            format!("{artist} · {count_text} · {place}")
-        };
+        let mut parts: Vec<String> = Vec::new();
+        if !artist.is_empty() {
+            parts.push(artist.clone());
+        }
+        parts.push(count_text);
+        parts.push(place.clone());
+        let subtitle = parts.join(" · ");
         let title_text = format!("{name} · {subtitle}");
         // Заголовок занимает место в потоке: раньше он рисовался краской в
         // фиксированной позиции, и первый трек альбома наезжал на него.
@@ -2559,6 +2577,7 @@ impl SatoriaApp {
         let height = 52.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let visible = rect.intersects(ui.clip_rect());
         let painter = ui.painter();
         painter.rect_stroke(
             rect,
@@ -2576,8 +2595,11 @@ impl SatoriaApp {
             Vec2::splat(cover_size),
         );
         match cover {
-            Some(cover) => self.mini_cover(painter, cover_rect, cover, palette),
-            None => self.icons.draw(
+            // Обложка читается с диска и декодируется только для видимых
+            // строк: иначе библиотека в сотни альбомов читает и разбирает
+            // сотни картинок при запуске, которых никто не видит.
+            Some(cover) if visible => self.mini_cover(painter, cover_rect, cover, palette),
+            _ => self.icons.draw(
                 painter,
                 cover_rect.center(),
                 22.0,
@@ -2599,11 +2621,17 @@ impl SatoriaApp {
             response.hovered(),
         );
         let tracks = format!("{count} {}", plural_tracks(*count));
-        let subtitle = if artist.is_empty() {
-            format!("{tracks} · {place}")
-        } else {
-            format!("{artist} · {tracks} · {place}")
-        };
+        // Подпись альбома: исполнитель, число треков и, если вид не дерева,
+        // папка. Пустые части не оставляют висячего разделителя.
+        let mut parts: Vec<String> = Vec::new();
+        if !artist.is_empty() {
+            parts.push(artist.clone());
+        }
+        parts.push(tracks);
+        if !place.is_empty() {
+            parts.push(place.clone());
+        }
+        let subtitle = parts.join(" · ");
         let subtitle_rect = Rect::from_min_size(
             Pos2::new(text_x, rect.bottom() - 21.0),
             Vec2::new((rect.right() - text_x - 18.0).max(20.0), 14.0),
@@ -2685,7 +2713,11 @@ impl SatoriaApp {
             ),
             Vec2::splat(cover_size),
         );
-        self.mini_cover(painter, cover_rect, &cover_source(track), palette);
+        // Обложка читается с диска только для видимых строк.
+        let visible = rect.intersects(ui.clip_rect());
+        if visible {
+            self.mini_cover(painter, cover_rect, &cover_source(track), palette);
+        }
         let text_x = cover_rect.max.x + 10.0;
         let reserved = if removable { 22.0 } else { 8.0 };
         let title_rect = Rect::from_min_size(
