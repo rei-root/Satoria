@@ -2,30 +2,30 @@
 - id: T019_unit_md5_known_vectors
   layer: unit
   covers: [R1]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_token_is_md5_of_password_and_salt
 - id: T019_unit_address_parsing
   layer: unit
   covers: [R1, R15]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_address_is_parsed_with_scheme_host_and_port
 - id: T019_unit_address_rejected
   layer: unit
   covers: [R15]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_address_without_scheme_is_rejected
 - id: T019_unit_query_escaping
   layer: unit
   covers: [R1]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_query_values_are_escaped
 - id: T019_unit_ids_split
   layer: unit
   covers: [R4, R6]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_ids_are_split_by_comma
 - id: T019_unit_unencrypted_warning
   layer: unit
   covers: [R15]
-  file: tests/unit/test_subsonic_client.py
+  file: tests/unit/test_subsonic_protocol.py
   fn: test_plain_http_warns_that_password_is_sent_open
