@@ -257,7 +257,7 @@
 - id: SRC-019-03
   phase: интервью
   kind: capabilities
-  title: "Тестовый сервер music.satoo.su — живая проверка"
+  title: "Тестовый сервер music.satoo.su — живая проверка 2026-12-14"
   url: "https://music.satoo.su"
   version: "0.64.0 (1072e9f7)"
   currency_evidence: "Ответ ping 2026-12-14: status=ok, version=1.16.1, type=navidrome, serverVersion=0.64.0 (1072e9f7), openSubsonic=true"
@@ -275,6 +275,8 @@
     transcoding, playbackReport, topSongsByArtistId; apiKeyAuthentication не
     поддерживается. Роли тестового пользователя: streamRole, downloadRole,
     coverArtRole, shareRole; администратора нет.
+    Обследование было 2026-12-14. С 2026-12-16 сервер владельца недоступен,
+    и повторить живую проверку нельзя: цифры выше — снимок на 2026-12-14.
   capabilities:
     - id: C-stand-test-data
       name: "Тестовый стенд: 163 альбома, 203 трека m4a, четыре плейлиста"
@@ -309,7 +311,3 @@
       name: "Существующий контракт MusicSource и TrackReader как точка подключения серверного источника"
       decision: нужно
       rationale: "Владелец, вопрос 2: серверный источник; контракт уже есть в проекте — новый интерфейс не нужен."
-    - id: C-symphonia-formats
-      name: "Декодер symphonia: mp3, flac, ogg/vorbis, m4a/aac, wav; Opus не поддерживается"
-      decision: нужно
-      rationale: "Владелец, вопрос S2: для трека в неподдерживаемом формате просить у сервера mp3."
