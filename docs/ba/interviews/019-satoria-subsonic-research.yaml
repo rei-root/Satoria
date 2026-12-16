@@ -1,0 +1,315 @@
+# Изучение возможностей — задача 019-satoria-subsonic, фаза «интервью».
+# Записывается командой `orch research 019-satoria-subsonic --records-file`.
+- id: SRC-019-01
+  phase: интервью
+  kind: capabilities
+  title: "Subsonic API 1.16.1 — официальная документация"
+  url: "https://www.subsonic.org/pages/api.jsp"
+  version: "1.16.1"
+  currency_evidence: "Страница получена 2026-12-14; таблица версий: Subsonic 6.1.4 → REST API 1.16.1; методы помечены «Since …»"
+  topics:
+    - "Обязательные параметры и аутентификация (u, t, s, v, c, f)"
+    - "Коды ошибок"
+    - "Обзор по тегам и по файловой структуре"
+    - "Списки альбомов, поиск, плейлисты"
+    - "Получение медиа: stream, download, getCoverArt"
+    - "Аннотации: star, unstar, scrobble"
+    - "Очередь: getPlayQueue, savePlayQueue"
+  findings: >
+    Все методы принимают u, v, c и либо p, либо t и s. С версии 1.13.0
+    рекомендуется токен: t = md5(пароль + salt), salt не короче шести
+    символов; ответ в JSON запрашивается параметром f=json. Ошибка приходит
+    элементом error с кодом (0, 10, 20, 30, 40, 41, 50, 60, 70) и
+    status=failed. С версии 1.8.0 есть два набора методов: по тегам
+    (getArtists, getArtist, getAlbum, getSong, search3, getAlbumList2,
+    getStarred2) и по файловой структуре (getIndexes, getMusicDirectory,
+    search); метод search устарел с 1.4.0. Поток: stream с параметрами
+    maxBitRate, format (в том числе raw — без пережатия) и
+    estimateContentLength; download отдаёт оригинал без пережатия;
+    getCoverArt — обложку по id песни, альбома или исполнителя. Плейлисты:
+    getPlaylists, getPlaylist, createPlaylist, updatePlaylist,
+    deletePlaylist. Аннотации: star, unstar, scrobble (submission по
+    умолчанию true). Очередь: getPlayQueue и savePlayQueue с позицией в
+    миллисекундах. Кроме перечисленного есть оценки, тексты песен,
+    интернет-радио, обмен ссылками, джукбокс, подкасты, управление
+    пользователями, закладки и запуск сканирования.
+  deprecated_apis:
+    - "search.view"
+  capabilities:
+    - id: C-subsonic-auth-token
+      name: "Вход по токену u + t + s, ответ в JSON"
+      decision: нужно
+      rationale: "Владелец, вопрос 1: подключение к серверу; пароль не передаётся открытым текстом."
+    - id: C-subsonic-browse-id3
+      name: "Обзор библиотеки по тегам: getArtists, getArtist, getAlbum, getSong"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: исполнители, альбомы и треки."
+    - id: C-subsonic-search3
+      name: "Поиск search3"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: поиск."
+    - id: C-subsonic-stream
+      name: "Потоковое воспроизведение stream"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: воспроизведение."
+    - id: C-subsonic-stream-format
+      name: "Параметры stream: format=raw без пережатия, maxBitRate"
+      decision: нужно
+      rationale: "Владелец, вопрос 8: треки в оригинальном виде."
+    - id: C-subsonic-download
+      name: "Скачивание оригинала download"
+      decision: нужно
+      rationale: "Владелец, вопросы 4 и 8: выгрузка треков для локального прослушивания в оригинале."
+    - id: C-subsonic-coverart
+      name: "Обложки getCoverArt"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: обложки."
+    - id: C-subsonic-playlists
+      name: "Плейлисты: getPlaylists, getPlaylist, createPlaylist, updatePlaylist, deletePlaylist"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: плейлисты сервера, их создание и правка."
+    - id: C-subsonic-annotation
+      name: "Отметки: star, unstar, scrobble"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: отметки о прослушивании и избранное."
+    - id: C-subsonic-starred
+      name: "Список избранного getStarred2"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: избранное — его нужно не только ставить, но и видеть."
+    - id: C-subsonic-playqueue
+      name: "Общая очередь: getPlayQueue, savePlayQueue"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: общая очередь между клиентами."
+    - id: C-subsonic-musicfolders
+      name: "Выбор библиотек: getMusicFolders и musicFolderId"
+      decision: не_нужно
+      rationale: "Владелец, вопрос S1: подключать все доступные библиотеки, без выбора."
+    - id: C-subsonic-file-browsing
+      name: "Обзор по файловой структуре: getIndexes, getMusicDirectory"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 2: библиотека по исполнителям, альбомам и трекам; обход по папкам на сервере не выбран."
+    - id: C-subsonic-albumlists
+      name: "Подборки альбомов getAlbumList2: random, newest, recent, frequent, byYear, byGenre"
+      decision: отложено
+      rationale: "Владелец не выбирал; в вопросе 2 перечислены исполнители, альбомы, треки и поиск."
+    - id: C-subsonic-genres
+      name: "Жанры: getGenres, getSongsByGenre"
+      decision: отложено
+      rationale: "Владелец не выбирал."
+    - id: C-subsonic-similar
+      name: "Похожие и популярные треки, сведения об исполнителе и альбоме"
+      decision: отложено
+      rationale: "Владелец не выбирал; данные приходят из внешних сервисов."
+    - id: C-subsonic-bookmarks
+      name: "Закладки: getBookmarks, createBookmark, deleteBookmark"
+      decision: отложено
+      rationale: "Владелец не выбирал; позицию хранит общая очередь."
+    - id: C-subsonic-rating
+      name: "Оценки setRating"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 5: оценки не нужны."
+    - id: C-subsonic-lyrics
+      name: "Тексты песен getLyrics"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 5: тексты песен не нужны."
+    - id: C-subsonic-radio
+      name: "Интернет-радио"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 5: интернет-радио не нужно."
+    - id: C-subsonic-share
+      name: "Обмен ссылками"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 5: обмен ссылками не нужен."
+    - id: C-subsonic-jukebox
+      name: "Джукбокс jukeboxControl"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 5: джукбокс не нужен."
+    - id: C-subsonic-scan
+      name: "Управление сканированием сервера: getScanStatus, startScan"
+      decision: не_нужно
+      rationale: "Границы, подтверждены владельцем: плеер не управляет сервером."
+    - id: C-subsonic-users
+      name: "Управление пользователями сервера"
+      decision: не_нужно
+      rationale: "Границы, подтверждены владельцем: плеер не управляет сервером."
+    - id: C-subsonic-clear-password
+      name: "Вход открытым паролем p или enc:"
+      decision: не_нужно
+      rationale: "Документация оставляет его только для тестирования; плеер входит по токену."
+- id: SRC-019-02
+  phase: интервью
+  kind: capabilities
+  title: "Navidrome — Subsonic и OpenSubsonic API: что поддерживается и в чём отличия"
+  url: "https://www.navidrome.org/docs/developers/subsonic-api/"
+  version: "0.64.0"
+  currency_evidence: "Страница изменена 2026-12-03; живой сервер music.satoo.su отвечает version=1.16.1, type=navidrome, serverVersion=0.64.0 (1072e9f7), openSubsonic=true"
+  topics:
+    - "Аутентификация, игроки и лимит неудачных входов"
+    - "Ошибки: коды и HTTP-статусы"
+    - "Обзор, поиск, обложки"
+    - "Поток, перемотка, пережатие"
+    - "Плейлисты, очередь, прослушивания"
+    - "Расширения OpenSubsonic и нереализованные эндпоинты"
+  findings: >
+    Navidrome реализует Subsonic API 1.16.1 и OpenSubsonic. Все эндпоинты
+    требуют v и c; вход — по u+t+s, по u+p, по apiKey (расширение
+    apiKeyAuthentication) или через обратный прокси. Игрок определяется по
+    имени пользователя, параметру c и заголовку User-Agent: имя клиента и
+    операционная система должны быть постоянными, иначе настройки игрока на
+    сервере сбрасываются. После пяти неудачных входов за 20 секунд сервер
+    отклоняет даже верные данные; автоматически повторять после ошибок 40 и
+    44 нельзя. Ошибки API приходят с HTTP 200 и элементом error; часть
+    ответов — с HTTP-статусом без тела (400, 404, 405, 410, 429, 500, 501),
+    поэтому статус проверяется до разбора тела. Обзор — только по тегам:
+    getIndexes и getMusicDirectory имитируют дерево, рекомендуются getArtists,
+    getArtist и getAlbum. Поле path у трека имитируется
+    (Исполнитель/Альбом/файл), реальный путь отдаётся только при включённой
+    настройке игрока. Обложки: значение coverArt передаётся в getCoverArt как
+    есть и может содержать хеш — по нему изображение кэшируется; заголовок
+    Cache-Control говорит, можно ли кэшировать; при слишком большом числе
+    одновременных запросов getCoverArt отвечает 429 — рекомендуется не больше
+    четырёх. Поиск: search3 с пустым query отдаёт всю библиотеку постранично
+    (songCount, songOffset) — так её синхронизируют; запрос из одной буквы
+    или цифры результатов не даёт; в JSON пустые поля опускаются. Поток: без
+    format и maxBitRate сервер отдаёт оригинал, формат ответа определяется по
+    Content-Type; перемотка — Range-запросами при Accept-Ranges: bytes, иначе
+    новым запросом с timeOffset (расширение transcodeOffset). Прослушивание:
+    stream и download не считаются прослушиванием — нужен scrobble
+    (submission=true) либо reportPlayback; вместе они дают двойной счёт.
+    Плейлист может быть доступен только для чтения (умный плейлист или
+    чужой). Расширение formPost позволяет слать параметры POST-формой — для
+    длинных списков id. Очередь по индексам (indexBasedQueue) поддерживает
+    повторы одного трека. Не реализованы: подкасты, управление
+    пользователями, search, видео и чат.
+  capabilities:
+    - id: C-navidrome-player-identity
+      name: "Игрок сервера: постоянные c и User-Agent, настройки формата, битрейта и реального пути"
+      decision: нужно
+      rationale: "Владелец, вопрос 10: раскладка по path сервера; при смене имени клиента настройки игрока на сервере сбрасываются."
+    - id: C-navidrome-login-limit
+      name: "Лимит неудачных входов: пять попыток за 20 секунд"
+      decision: нужно
+      rationale: "Владелец, критерий приёмки 10: плеер не повторяет попытки сам."
+    - id: C-navidrome-errors
+      name: "Ошибки: элемент error при HTTP 200 и ответы с HTTP-статусом без тела"
+      decision: нужно
+      rationale: "Владелец, критерии приёмки 9 и 10: понятная ошибка пользователю."
+    - id: C-navidrome-id3-only
+      name: "Обзор только по тегам: getIndexes и getMusicDirectory имитируют дерево"
+      decision: не_нужно
+      rationale: "Владелец, вопрос 2: обход по папкам на сервере не выбран."
+    - id: C-navidrome-coverart-cache
+      name: "Обложки: coverArt с хешем, Cache-Control, не больше четырёх запросов одновременно"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: обложки; иначе сервер отвечает 429."
+    - id: C-navidrome-search-empty-query
+      name: "search3 с пустым запросом отдаёт всю библиотеку постранично"
+      decision: нужно
+      rationale: "Владелец, вопрос 13: библиотека до 20 000 треков загружается в фоне."
+    - id: C-navidrome-stream-original
+      name: "Поток без format и maxBitRate — оригинал; формат ответа в Content-Type"
+      decision: нужно
+      rationale: "Владелец, вопрос 8: треки в оригинальном виде."
+    - id: C-navidrome-stream-format
+      name: "Параметр format в stream: сервер пережимает в запрошенный формат"
+      decision: нужно
+      rationale: "Владелец, вопрос S2: для неподдерживаемого формата просить mp3."
+    - id: C-navidrome-seek
+      name: "Перемотка потока: Range при Accept-Ranges: bytes, иначе timeOffset"
+      decision: нужно
+      rationale: "Владелец, критерий приёмки 3: перемотка работает."
+    - id: C-navidrome-path
+      name: "Поле path трека: имитированный путь Исполнитель/Альбом/файл"
+      decision: нужно
+      rationale: "Владелец, вопрос 10: раскладка выгрузки как на сервере."
+    - id: C-navidrome-scrobble
+      name: "Прослушивание считается только по scrobble"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: отметки о прослушивании."
+    - id: C-navidrome-playlist-readonly
+      name: "Плейлист может быть доступен только для чтения"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: правка плейлистов — плеер обязан уважать запрет сервера."
+    - id: C-navidrome-formpost
+      name: "POST с формой для длинных списков id"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: общая очередь — длинный список треков не помещается в адрес."
+    - id: C-navidrome-transcoding
+      name: "Расширение transcoding: getTranscodeDecision, getTranscodeStream"
+      decision: отложено
+      rationale: "Владелец, вопросы 8 и S2: оригинал, для остального — mp3 через format; расширение понадобится, только если сервер не отдаст ни то, ни другое."
+    - id: C-navidrome-apikey
+      name: "Вход по API-ключу"
+      decision: не_нужно
+      rationale: "Сервер не поддерживает расширение apiKeyAuthentication (живая проверка); владелец дал логин и пароль (вопрос 1)."
+    - id: C-navidrome-report-playback
+      name: "Отчёт о воспроизведении reportPlayback"
+      decision: отложено
+      rationale: "Владелец выбрал отметки о прослушивании; вместе с scrobble отчёт даёт двойной счёт."
+    - id: C-navidrome-index-queue
+      name: "Очередь по индексам: getPlayQueueByIndex, savePlayQueueByIndex"
+      decision: отложено
+      rationale: "Стандартная очередь покрывает случай владельца; индексная нужна, когда один трек стоит в очереди несколько раз."
+    - id: C-navidrome-not-implemented
+      name: "Подкасты, управление пользователями, search, видео, чат"
+      decision: не_нужно
+      rationale: "Сервер их не реализует."
+- id: SRC-019-03
+  phase: интервью
+  kind: capabilities
+  title: "Тестовый сервер music.satoo.su — живая проверка"
+  url: "https://music.satoo.su"
+  version: "0.64.0 (1072e9f7)"
+  currency_evidence: "Ответ ping 2026-12-14: status=ok, version=1.16.1, type=navidrome, serverVersion=0.64.0 (1072e9f7), openSubsonic=true"
+  topics:
+    - "ping и getOpenSubsonicExtensions"
+    - "getMusicFolders"
+    - "getAlbumList2 и заголовок X-Total-Count"
+    - "search3 с пустым запросом"
+    - "getPlaylists и getUser"
+  findings: >
+    Вход по токену работает. На сервере одна библиотека «Music Library»,
+    163 альбома, 203 трека общим объёмом 4,2 ГиБ и длительностью 11,6 часа,
+    все в m4a (AAC, около 1,5 Мбит/с), четыре плейлиста. Расширения
+    OpenSubsonic: transcodeOffset, formPost, songLyrics, indexBasedQueue,
+    transcoding, playbackReport, topSongsByArtistId; apiKeyAuthentication не
+    поддерживается. Роли тестового пользователя: streamRole, downloadRole,
+    coverArtRole, shareRole; администратора нет.
+  capabilities:
+    - id: C-stand-test-data
+      name: "Тестовый стенд: 163 альбома, 203 трека m4a, четыре плейлиста"
+      decision: нужно
+      rationale: "Владелец, вопрос 1: тестовый аккаунт на этом сервере; на его данных проверяются критерии приёмки."
+- id: SRC-019-04
+  phase: интервью
+  kind: capabilities
+  title: "Satoria — что платформа умеет сегодня: контракт источника, декодер, хранение"
+  url: "https://github.com/rei-root/Satoria/blob/main/docs/architecture/music-source.md"
+  version: "1b8489b"
+  currency_evidence: "Файлы прочитаны в рабочем дереве 2026-12-14 на коммите 1b8489b: docs/architecture/music-source.md, src/source.rs, src/library.rs, src/audio/decode.rs, src/settings.rs, Cargo.toml, Cargo.lock"
+  topics:
+    - "Контракт MusicSource и TrackReader"
+    - "Декодер symphonia и список форматов"
+    - "Индекс библиотеки и его хранение"
+    - "Настройки и XDG-каталоги"
+  findings: >
+    В проекте есть интерфейс MusicSource (name, tracks, open) и TrackReader
+    (metadata, read_frame, seek, total_duration) с локальной
+    реализацией-заглушкой LocalFolderSource; звуковой движок работает с
+    TrackReader и не знает, откуда пришли сэмплы. Сетевого кода, HTTP-клиента
+    и связки ключей в зависимостях нет — выбор библиотек предстоит изучить в
+    фазе «код». Декодер symphonia 0.6.1 собран с mp3, flac, ogg, vorbis,
+    isomp4, aac, wav и pcm: Opus не включён, хотя расширение .opus числится
+    аудио в списке расширений, — такие файлы не читаются. Индекс библиотеки
+    живёт в памяти, сканирование идёт в фоне, между запусками библиотека и
+    список папок не сохраняются. Настройки хранятся в XDG-каталоге
+    конфигурации в JSON.
+  capabilities:
+    - id: C-music-source-trait
+      name: "Существующий контракт MusicSource и TrackReader как точка подключения серверного источника"
+      decision: нужно
+      rationale: "Владелец, вопрос 2: серверный источник; контракт уже есть в проекте — новый интерфейс не нужен."
+    - id: C-symphonia-formats
+      name: "Декодер symphonia: mp3, flac, ogg/vorbis, m4a/aac, wav; Opus не поддерживается"
+      decision: нужно
+      rationale: "Владелец, вопрос S2: для трека в неподдерживаемом формате просить у сервера mp3."

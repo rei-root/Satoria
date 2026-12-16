@@ -20,7 +20,7 @@ use crate::backdrop::Backdrop;
 use crate::cover::{self, CoverKind};
 use crate::icons::{Icon, IconSet};
 use crate::layout::{self, Breakpoint, LayoutMetrics};
-use crate::library::{self, Library, Track};
+use crate::library::{self, AlbumKey, Library, Track};
 use crate::motion::{self, Clock};
 use crate::particles::Particles;
 use crate::playlist::Playlists;
@@ -265,7 +265,7 @@ pub enum PreviousAction {
     /// Включить трек из очереди альбома.
     Track(String),
     /// Перейти к предыдущему альбому по порядку панели.
-    Album(String),
+    Album(AlbumKey),
     /// Переключать нечего: это первый трек первого альбома.
     Stop,
 }
@@ -278,7 +278,7 @@ pub enum PreviousAction {
 /// могу, а должен»).
 ///
 /// Очередь меняется на месте: взятый трек уже из неё.
-pub fn previous_action(queue: &mut Queue, album_chain_back: &[String]) -> PreviousAction {
+pub fn previous_action(queue: &mut Queue, album_chain_back: &[AlbumKey]) -> PreviousAction {
     match queue.retreat() {
         Some(key) => PreviousAction::Track(key),
         None if !album_chain_back.is_empty() => {
@@ -292,13 +292,13 @@ pub fn previous_action(queue: &mut Queue, album_chain_back: &[String]) -> Previo
 ///
 /// Зеркало [`albums_after`]: так кнопка «назад» ведёт в тот же порядок,
 /// что и кнопка «вперёд».
-pub fn albums_before(albums: &[String], current: &str) -> Vec<String> {
+pub fn albums_before(albums: &[AlbumKey], current: &AlbumKey) -> Vec<AlbumKey> {
     let mut result = Vec::new();
-    for name in albums {
-        if name == current {
+    for key in albums {
+        if key == current {
             break;
         }
-        result.push(name.clone());
+        result.push(key.clone());
     }
     result.reverse();
     result
@@ -310,7 +310,7 @@ pub fn albums_before(albums: &[String], current: &str) -> Vec<String> {
 /// кнопки, и для автоперехода в конце альбома — внутри альбома следующий трек,
 /// на последнем треке следующий альбом (владелец: «почему я сам не могу по
 /// нажатию на кнопку следующий трек переключиться?»).
-pub fn next_action(queue: &mut Queue, album_chain: &[String]) -> NextAction {
+pub fn next_action(queue: &mut Queue, album_chain: &[AlbumKey]) -> NextAction {
     match queue.advance() {
         Some(key) => NextAction::Track(key),
         None if !album_chain.is_empty() => NextAction::Album,
@@ -1025,6 +1025,8 @@ pub fn floor_rect(content: Rect, layout: &ColumnLayout) -> Rect {
 pub enum LibraryView {
     /// Альбомы.
     Albums,
+    /// Добавленные папки.
+    Folders,
     /// Пользовательские плейлисты.
     Playlists,
     /// Очередь воспроизведения.
@@ -1036,14 +1038,132 @@ impl LibraryView {
     pub fn label(self) -> &'static str {
         match self {
             LibraryView::Albums => "Альбомы",
+            LibraryView::Folders => "Папки",
             LibraryView::Playlists => "Плейлисты",
             LibraryView::Queue => "Очередь",
         }
     }
 
     /// Все виды в порядке переключения.
-    pub const ALL: [LibraryView; 3] =
-        [LibraryView::Albums, LibraryView::Playlists, LibraryView::Queue];
+    pub const ALL: [LibraryView; 4] = [
+        LibraryView::Albums,
+        LibraryView::Folders,
+        LibraryView::Playlists,
+        LibraryView::Queue,
+    ];
+}
+
+/// Как показаны альбомы в панели.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlbumsMode {
+    /// Дерево: добавленная папка → подпапки → альбомы.
+    ByFolders,
+    /// Плоский список всех альбомов.
+    All,
+}
+
+impl AlbumsMode {
+    /// Имя режима для сохранения настроек.
+    pub fn name(self) -> &'static str {
+        match self {
+            AlbumsMode::ByFolders => "ByFolders",
+            AlbumsMode::All => "All",
+        }
+    }
+
+    /// Режим по имени из сохранённых настроек.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "ByFolders" => Some(AlbumsMode::ByFolders),
+            "All" => Some(AlbumsMode::All),
+            _ => None,
+        }
+    }
+}
+
+/// Что сделало фоновое сканирование.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ScanJob {
+    /// Добавлена папка.
+    Add(PathBuf),
+    /// Пересканирована папка.
+    Rescan(PathBuf),
+    /// Пересканированы все папки: запуск плеера.
+    RescanAll,
+}
+
+/// Строка дерева библиотеки в панели.
+#[derive(Clone, Debug)]
+enum TreeRow {
+    /// Заголовок добавленной папки.
+    Folder {
+        path: PathBuf,
+        tracks: usize,
+        collapsed: bool,
+    },
+    /// Подпись подпапки.
+    Subfolder(PathBuf),
+    /// Альбом.
+    Album(AlbumRow),
+}
+
+/// Строка альбома в панели: всё, что нужно нарисовать.
+///
+/// Данные копируются один раз, при смене библиотеки: иначе панель с
+/// библиотекой в несколько тысяч треков перекладывает названия альбомов
+/// тридцать раз в секунду.
+#[derive(Clone, Debug)]
+pub struct AlbumRow {
+    /// Ключ альбома: по нему открываются треки.
+    pub key: AlbumKey,
+    /// Название альбома.
+    pub name: String,
+    /// Исполнитель альбома.
+    pub artist: String,
+    /// Число треков в альбоме.
+    pub count: usize,
+    /// Где лежит альбом: папка и подпапка.
+    pub place: String,
+    /// Обложка альбома — обложка его первого трека.
+    pub cover: Option<CoverSource>,
+}
+
+/// Откуда взять обложку трека.
+///
+/// Байты обложки в строке панели не нужны: картинка читается с диска один
+/// раз и кладётся в кэш текстур. Хранить их в каждой строке — значит
+/// перекладывать сотни килобайт на трек каждый кадр.
+#[derive(Clone, Debug)]
+pub struct CoverSource {
+    /// Ключ трека: по нему кэшируется текстура.
+    pub key: String,
+    /// Путь к файлу трека: из него читается встроенная обложка.
+    pub path: PathBuf,
+    /// Откуда обложка.
+    pub kind: Option<CoverKind>,
+    /// Файл обложки рядом с альбомом.
+    pub sidecar: Option<PathBuf>,
+}
+
+/// Источник обложки трека.
+fn cover_source(track: &Track) -> CoverSource {
+    CoverSource {
+        key: track.key(),
+        path: track.path.clone(),
+        kind: track.artwork,
+        sidecar: track.artwork_path.clone(),
+    }
+}
+
+/// Результат фонового сканирования.
+struct ScanOutcome {
+    job: ScanJob,
+    /// Число треков или причина отказа.
+    result: Result<usize, String>,
+    /// Библиотека после сканирования.
+    library: Library,
+    /// Удалось ли сохранить индекс.
+    saved: Result<(), String>,
 }
 
 /// Приложение плеера.
@@ -1089,6 +1209,27 @@ pub struct SatoriaApp {
     queue: Queue,
     /// Что показано в панели библиотеки.
     library_view: LibraryView,
+    /// Как показаны альбомы в панели: деревом по папкам или общим списком.
+    albums_mode: AlbumsMode,
+    /// Строки панели: готовый список альбомов и дерева.
+    ///
+    /// Списки пересобираются не каждый кадр, а когда меняется библиотека,
+    /// поиск или вид: иначе панель с библиотекой в несколько тысяч треков
+    /// перекладывает ключи альбомов тридцать раз в секунду.
+    album_rows: Vec<AlbumRow>,
+    tree_rows: Vec<TreeRow>,
+    /// Поиск, для которого собраны строки панели.
+    rows_search: String,
+    /// Вид, для которого собраны строки панели.
+    rows_mode: AlbumsMode,
+    /// Свернутые папки, для которых собраны строки дерева.
+    rows_collapsed: std::collections::HashSet<PathBuf>,
+    /// Библиотека изменилась — строки панели надо пересобрать.
+    rows_dirty: bool,
+    /// Свёрнутые папки в дереве.
+    collapsed_folders: std::collections::HashSet<PathBuf>,
+    /// Папка, удаление которой ждёт подтверждения.
+    pending_remove: Option<PathBuf>,
     /// Панель библиотеки свёрнута: освобождается место для содержимого.
     library_collapsed: bool,
     /// Ширина панели библиотеки сейчас: едет к своей ширине плавно.
@@ -1112,17 +1253,17 @@ pub struct SatoriaApp {
     ///
     /// Когда треки альбома кончились, воспроизведение продолжается следующим
     /// альбомом, а не останавливается.
-    album_chain: Vec<String>,
+    album_chain: Vec<AlbumKey>,
     /// Альбомы перед текущим: по порядку панели, ближайший первым.
     ///
     /// Кнопка «назад» с первого трека альбома ведёт в предыдущий альбом.
-    album_chain_back: Vec<String>,
+    album_chain_back: Vec<AlbumKey>,
     /// Конец трека уже обработан: повторно переходить нельзя.
     end_handled: bool,
     /// Поисковый запрос.
     search: String,
     /// Развёрнутый альбом.
-    expanded_album: Option<String>,
+    expanded_album: Option<AlbumKey>,
     /// Ход списка панели: 0 — видны альбомы, 1 — треки развёрнутого альбома.
     album_slide: f32,
     /// Откуда пошёл ход списка.
@@ -1138,7 +1279,7 @@ pub struct SatoriaApp {
     /// Кэш миниатюр обложек: путь трека → текстура.
     cover_cache: std::collections::HashMap<String, Option<TextureHandle>>,
     /// Результат фонового сканирования папки.
-    scan_result: Option<std::sync::mpsc::Receiver<(Result<(), String>, Library)>>,
+    scan_result: Option<std::sync::mpsc::Receiver<ScanOutcome>>,
     /// Сохранённые настройки и состояние.
     settings: Settings,
     /// Настройки изменились — пора сохранить.
@@ -1167,11 +1308,18 @@ impl SatoriaApp {
         let theme = ThemeKind::from_name(&settings.theme).unwrap_or(ThemeKind::Neon);
         let viz_mode = VizMode::from_name(&settings.viz_mode).unwrap_or(VizMode::Waveform);
         let reduce_motion = settings.reduce_motion || motion::system_reduce_motion();
+        let albums_mode =
+            AlbumsMode::from_name(&settings.albums_mode).unwrap_or(AlbumsMode::ByFolders);
+        // Библиотека переживает перезапуск: индекс читается из XDG-каталога
+        // данных, а папки пересканировываются в фоне.
+        let library = library::data_path()
+            .map(|path| library::load(&path))
+            .unwrap_or_default();
         // Акцент по умолчанию берётся с обложки трека; в настройках можно
         // вернуть фиксированную тему, готовый цвет или свой.
         let accent_from =
             AccentSource::from_name(&settings.accent_source).unwrap_or(AccentSource::Cover);
-        Self {
+        let mut app = Self {
             palette: Palette::for_theme(theme),
             theme,
             accent_from,
@@ -1195,10 +1343,19 @@ impl SatoriaApp {
             settings_was_open: false,
             pending_file: None,
             manual_path: String::new(),
-            library: Library::new(),
+            library,
             playlists: Playlists::load(),
             queue: Queue::new(),
             library_view: LibraryView::Albums,
+            albums_mode,
+            album_rows: Vec::new(),
+            tree_rows: Vec::new(),
+            rows_search: String::new(),
+            rows_mode: AlbumsMode::ByFolders,
+            rows_collapsed: std::collections::HashSet::new(),
+            rows_dirty: true,
+            collapsed_folders: std::collections::HashSet::new(),
+            pending_remove: None,
             library_collapsed: settings.library_collapsed,
             library_width: if settings.library_collapsed {
                 LIBRARY_TOGGLE_WIDTH
@@ -1240,7 +1397,11 @@ impl SatoriaApp {
             motion: Clock::default(),
             viz_frame: AnalysisFrame::default(),
             backdrop: Backdrop::new(0x5A70_5678),
+        };
+        if !app.library.folders.is_empty() {
+            app.rescan_all_folders();
         }
+        app
     }
 
     /// Открыть трек: запустить воспроизведение и подтянуть обложку.
@@ -1694,13 +1855,14 @@ impl SatoriaApp {
                         .max_rect(tabs_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                let tabs = [
-                    (LibraryView::Albums, Icon::Albums),
-                    (LibraryView::Playlists, Icon::Playlists),
-                    (LibraryView::Queue, Icon::Queue),
-                ];
                 let mut x = tabs_rect.left();
-                for (view, icon) in tabs {
+                for view in LibraryView::ALL {
+                    let icon = match view {
+                        LibraryView::Albums => Icon::Albums,
+                        LibraryView::Folders => Icon::AddFolder,
+                        LibraryView::Playlists => Icon::Playlists,
+                        LibraryView::Queue => Icon::Queue,
+                    };
                     let target = Rect::from_min_size(Pos2::new(x, tabs_rect.min.y), Vec2::splat(26.0));
                     let selected = self.library_view == view;
                     let response = column.interact(
@@ -1730,6 +1892,14 @@ impl SatoriaApp {
                 }
             }
             content_top = tabs_rect.max.y + 6.0;
+            if self.library_view == LibraryView::Albums {
+                let switch_rect = Rect::from_min_size(
+                    Pos2::new(inner.left(), content_top),
+                    Vec2::new(inner.width(), 24.0),
+                );
+                self.draw_albums_mode_switch(&mut panel, switch_rect, &faded);
+                content_top = switch_rect.max.y + 6.0;
+            }
         }
 
         // Список: альбомы уезжают влево, треки выезжают справа.
@@ -1768,7 +1938,7 @@ impl SatoriaApp {
                         });
                 }
                 // Треки развёрнутого альбома: выезжают справа и проявляются.
-                if let Some(name) = self.expanded_album.clone() {
+                if let Some(key) = self.expanded_album.clone() {
                     let tracks_rect = Rect::from_min_size(
                         list_rect.min + Vec2::new(width * (1.0 - progress), 0.0),
                         list_rect.size(),
@@ -1783,10 +1953,16 @@ impl SatoriaApp {
                             .id_salt("library-tracks")
                             .auto_shrink([false, false])
                             .show(&mut tracks_ui, |ui| {
-                                self.draw_album_tracks(ui, &name, &tracks_palette)
+                                self.draw_album_tracks(ui, &key, &tracks_palette)
                             });
                     }
                 }
+            }
+            LibraryView::Folders => {
+                egui::ScrollArea::vertical()
+                    .id_salt("library-folders")
+                    .auto_shrink([false, false])
+                    .show(&mut column, |ui| self.draw_folders(ui, &faded));
             }
             LibraryView::Playlists => {
                 egui::ScrollArea::vertical()
@@ -1822,67 +1998,493 @@ impl SatoriaApp {
         !self.library.is_empty() && !self.library_collapsed
     }
 
-    /// Список альбомов с треками.
+    /// Переключатель вида альбомов: «по папкам» / «все альбомы».
+    fn draw_albums_mode_switch(&mut self, ui: &mut Ui, rect: Rect, palette: &Palette) {
+        let gap = 6.0;
+        let width = (rect.width() - gap) / 2.0;
+        let modes = [
+            (AlbumsMode::ByFolders, "по папкам"),
+            (AlbumsMode::All, "все альбомы"),
+        ];
+        for (index, (mode, label)) in modes.into_iter().enumerate() {
+            let item = Rect::from_min_size(
+                Pos2::new(rect.left() + index as f32 * (width + gap), rect.min.y),
+                Vec2::new(width, rect.height()),
+            );
+            let response = ui.interact(
+                item,
+                ui.scope_id().with(format!("albums-mode-{index}")),
+                Sense::click(),
+            );
+            let selected = self.albums_mode == mode;
+            let painter = ui.painter();
+            if selected || response.hovered() {
+                painter.rect_filled(
+                    item,
+                    render::corner(6.0),
+                    palette
+                        .surface_alt
+                        .gamma_multiply(if selected { 1.0 } else { 0.45 }),
+                );
+            }
+            painter.rect_stroke(
+                item,
+                render::corner(6.0),
+                Stroke::new(
+                    1.0,
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.border
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                item.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(11.0),
+                if selected {
+                    palette.text
+                } else {
+                    palette.text_muted
+                },
+            );
+            if response.clicked() && !selected {
+                self.albums_mode = mode;
+                self.expanded_album = None;
+                self.settings.albums_mode = mode.name().to_string();
+                self.settings_dirty = true;
+            }
+        }
+    }
+
+    /// Список альбомов панели: дерево папок, общий список или результаты поиска.
     ///
     /// Раскрытый альбом заменяет список альбомов: панель показывает треки
     /// именно этого альбома, по номеру трека.
-    /// Список альбомов панели.
     fn draw_album_list(&mut self, ui: &mut Ui, palette: &Palette) {
-        let albums: Vec<(String, String, usize)> = self
-            .visible_album_names()
-            .into_iter()
-            .filter_map(|name| {
-                self.library
-                    .albums
-                    .get(&name)
-                    .map(|album| (name.clone(), album.artist.clone(), album.tracks.len()))
-            })
-            .collect();
-        if albums.is_empty() {
+        self.refresh_rows();
+        if !self.search.trim().is_empty() {
+            self.draw_search_results(ui, palette);
+            return;
+        }
+        if self.library.folders.is_empty() {
             ui.label(
-                egui::RichText::new("Ничего не найдено")
-                    .font(FontId { size: 12.0, family: FontFamily::Proportional })
+                egui::RichText::new("Добавьте папку с музыкой")
+                    .font(FontId::proportional(12.0))
                     .color(palette.text_muted),
             );
             return;
         }
-        for (name, artist, count) in albums {
-            self.album_row(ui, &name, &artist, count, palette);
+        match self.albums_mode {
+            AlbumsMode::All => {
+                for row in self.album_rows.clone() {
+                    self.album_row(ui, &row, palette);
+                }
+            }
+            AlbumsMode::ByFolders => self.draw_folder_tree(ui, palette),
+        }
+    }
+
+    /// Пересобрать строки панели, если что-то изменилось.
+    ///
+    /// Списки живут между кадрами: каждый кадр заново перекладывать ключи
+    /// альбомов — лишняя работа, тем больше, чем больше библиотека.
+    fn refresh_rows(&mut self) {
+        let search = self.search.trim().to_string();
+        if self.rows_dirty
+            || search != self.rows_search
+            || self.albums_mode != self.rows_mode
+            || self.collapsed_folders != self.rows_collapsed
+        {
+            self.rows_dirty = false;
+            self.rows_search = search;
+            self.rows_mode = self.albums_mode;
+            self.rows_collapsed = self.collapsed_folders.clone();
+            self.album_rows = self.build_album_rows();
+            self.tree_rows = self.build_tree_rows();
+        }
+    }
+
+    /// Строки альбомов: общий список или результаты поиска.
+    fn build_album_rows(&self) -> Vec<AlbumRow> {
+        self.library
+            .matching_albums(&self.rows_search)
+            .into_iter()
+            .filter_map(|key| self.album_row_of(&key))
+            .collect()
+    }
+
+    /// Данные строки альбома: то, что панели нужно нарисовать.
+    fn album_row_of(&self, key: &AlbumKey) -> Option<AlbumRow> {
+        let album = self.library.albums.get(key)?;
+        Some(AlbumRow {
+            key: key.clone(),
+            name: album.name.clone(),
+            artist: album.artist.clone(),
+            count: album.tracks.len(),
+            place: folder_label(&key.folder, &key.subfolder),
+            cover: album.tracks.first().map(cover_source),
+        })
+    }
+
+    /// Строки дерева: папка → подпапки → альбомы.
+    fn build_tree_rows(&self) -> Vec<TreeRow> {
+        let mut rows: Vec<TreeRow> = Vec::new();
+        for folder in &self.library.tree {
+            let collapsed = self.collapsed_folders.contains(&folder.path);
+            rows.push(TreeRow::Folder {
+                path: folder.path.clone(),
+                tracks: folder.tracks,
+                collapsed,
+            });
+            if collapsed {
+                continue;
+            }
+            for subfolder in &folder.subfolders {
+                rows.push(TreeRow::Subfolder(subfolder.path.clone()));
+                rows.extend(
+                    subfolder
+                        .albums
+                        .iter()
+                        .filter_map(|key| self.album_row_of(key))
+                        .map(TreeRow::Album),
+                );
+            }
+        }
+        rows
+    }
+
+    /// Дерево: добавленная папка → её подпапки → альбомы.
+    fn draw_folder_tree(&mut self, ui: &mut Ui, palette: &Palette) {
+        // Строки копируются: рисование строки меняет состояние панели, а
+        // список лежит в самой панели.
+        for row in self.tree_rows.clone() {
+            match row {
+                TreeRow::Folder {
+                    path,
+                    tracks,
+                    collapsed,
+                } => self.folder_row(ui, &path, tracks, collapsed, palette),
+                TreeRow::Subfolder(path) => self.subfolder_row(ui, &path, palette),
+                TreeRow::Album(row) => self.album_row(ui, &row, palette),
+            }
+        }
+    }
+
+    /// Заголовок папки в дереве: название, число треков, свернуть или развернуть.
+    fn folder_row(
+        &mut self,
+        ui: &mut Ui,
+        folder: &Path,
+        tracks: usize,
+        collapsed: bool,
+        palette: &Palette,
+    ) {
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(
+                rect,
+                render::corner(8.0),
+                palette.surface_alt.gamma_multiply(0.45),
+            );
+        }
+        painter.text(
+            Pos2::new(rect.left() + 10.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            if collapsed { "+" } else { "−" },
+            FontId::monospace(13.0),
+            palette.text_muted,
+        );
+        self.icons.draw(
+            painter,
+            Pos2::new(rect.left() + 28.0, rect.center().y),
+            16.0,
+            Icon::AddFolder,
+            palette.accent,
+        );
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| folder.to_string_lossy().to_string());
+        let text_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 42.0, rect.center().y - 8.0),
+            Vec2::new((rect.width() - 42.0 - 40.0).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            text_rect,
+            &name,
+            FontId::proportional(12.5),
+            palette.text,
+            response.hovered(),
+        );
+        painter.text(
+            Pos2::new(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{tracks}"),
+            FontId::monospace(10.5),
+            palette.text_muted,
+        );
+        if response.clicked() {
+            if !self.collapsed_folders.remove(folder) {
+                self.collapsed_folders.insert(folder.to_path_buf());
+            }
+        }
+    }
+
+    /// Подпись подпапки в дереве.
+    fn subfolder_row(&mut self, ui: &mut Ui, subfolder: &Path, palette: &Palette) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+        let label = if subfolder == Path::new(library::ROOT_SUBFOLDER) {
+            "в корне папки".to_string()
+        } else {
+            subfolder.to_string_lossy().to_string()
+        };
+        let text_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 12.0, rect.center().y - 7.0),
+            Vec2::new((rect.width() - 20.0).max(20.0), 14.0),
+        );
+        self.draw_row_text(
+            ui.painter(),
+            text_rect,
+            &label,
+            FontId::proportional(10.5),
+            palette.text_muted,
+            false,
+        );
+    }
+
+    /// Результаты поиска: альбомы и треки из всех папок, у каждого видна папка.
+    fn draw_search_results(&mut self, ui: &mut Ui, palette: &Palette) {
+        let albums = self.album_rows.clone();
+        let tracks: Vec<Track> = self
+            .library
+            .search(&self.search)
+            .into_iter()
+            .cloned()
+            .collect();
+        if albums.is_empty() && tracks.is_empty() {
+            ui.label(
+                egui::RichText::new("Ничего не найдено")
+                    .font(FontId::proportional(12.0))
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        for row in albums {
+            self.album_row(ui, &row, palette);
+        }
+        for track in tracks {
+            self.track_row(ui, &track, false, false, true, palette);
+        }
+    }
+
+    /// Список добавленных папок: число треков, пересканировать, удалить.
+    fn draw_folders(&mut self, ui: &mut Ui, palette: &Palette) {
+        let (add_rect, add) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+        let painter = ui.painter();
+        if add.hovered() {
+            painter.rect_filled(
+                add_rect,
+                render::corner(8.0),
+                palette.surface_alt.gamma_multiply(0.45),
+            );
+        }
+        painter.rect_stroke(
+            add_rect,
+            render::corner(8.0),
+            Stroke::new(
+                1.0,
+                if add.hovered() {
+                    palette.accent
+                } else {
+                    palette.border
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        self.icons.draw(
+            painter,
+            Pos2::new(add_rect.left() + 16.0, add_rect.center().y),
+            16.0,
+            Icon::AddFolder,
+            palette.accent,
+        );
+        painter.text(
+            Pos2::new(add_rect.left() + 32.0, add_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "добавить папку",
+            FontId::proportional(12.0),
+            palette.text,
+        );
+        if add.clicked() {
+            self.open_folder_dialog();
+        }
+        ui.add_space(6.0);
+        let folders: Vec<(PathBuf, usize)> = self
+            .library
+            .folders
+            .iter()
+            .map(|folder| (folder.clone(), self.library.folder_track_count(folder)))
+            .collect();
+        if folders.is_empty() {
+            ui.label(
+                egui::RichText::new("Папок пока нет")
+                    .font(FontId::proportional(12.0))
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        for (folder, count) in folders {
+            self.folder_manage_row(ui, &folder, count, palette);
+        }
+    }
+
+    /// Строка добавленной папки: путь, число треков, кнопки.
+    ///
+    /// Удаление спрашивает подтверждение: вместе с папкой из плейлистов и
+    /// очереди уходят её треки.
+    fn folder_manage_row(&mut self, ui: &mut Ui, folder: &Path, count: usize, palette: &Palette) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_stroke(
+            rect,
+            render::corner(8.0),
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        let path_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 8.0, rect.top() + 7.0),
+            Vec2::new((rect.width() - 16.0).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            path_rect,
+            &folder.to_string_lossy(),
+            FontId::proportional(11.5),
+            palette.text,
+            false,
+        );
+        painter.text(
+            Pos2::new(rect.left() + 8.0, rect.bottom() - 14.0),
+            egui::Align2::LEFT_CENTER,
+            format!("{count} {}", plural_tracks(count)),
+            FontId::proportional(10.5),
+            palette.text_muted,
+        );
+        let confirming = self.pending_remove.as_deref() == Some(folder);
+        let remove_width = 58.0;
+        let rescan_width = 96.0;
+        let remove_rect = Rect::from_min_size(
+            Pos2::new(rect.right() - remove_width - 6.0, rect.bottom() - 23.0),
+            Vec2::new(remove_width, 17.0),
+        );
+        let rescan_rect = Rect::from_min_size(
+            Pos2::new(
+                remove_rect.left() - rescan_width - 4.0,
+                rect.bottom() - 23.0,
+            ),
+            Vec2::new(rescan_width, 17.0),
+        );
+        let rescan = ui.interact(
+            rescan_rect,
+            ui.scope_id().with(format!("rescan-{}", folder.display())),
+            Sense::click(),
+        );
+        let remove = ui.interact(
+            remove_rect,
+            ui.scope_id().with(format!("remove-{}", folder.display())),
+            Sense::click(),
+        );
+        let font = FontId::proportional(10.5);
+        painter.text(
+            rescan_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "пересканировать",
+            font.clone(),
+            if rescan.hovered() {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
+        );
+        painter.text(
+            remove_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            if confirming {
+                "удалить?"
+            } else {
+                "удалить"
+            },
+            font,
+            if confirming || remove.hovered() {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
+        );
+        if rescan.clicked() {
+            self.pending_remove = None;
+            self.rescan_folder(folder);
+        }
+        if remove.clicked() {
+            if confirming {
+                self.pending_remove = None;
+                self.remove_folder(folder);
+            } else {
+                self.pending_remove = Some(folder.to_path_buf());
+            }
         }
     }
 
     /// Порядок альбомов в панели библиотеки.
     ///
-    /// Тот же порядок, что и в списке: по имени и с учётом поиска. Переход к
-    /// следующему альбому идёт именно по нему.
-    fn visible_album_names(&self) -> Vec<String> {
-        visible_album_names(&self.library, &self.search)
+    /// Тот же порядок, что и в списке: дерево папок, общий список или
+    /// результаты поиска. Переход к следующему альбому идёт именно по нему.
+    fn ordered_albums(&self) -> Vec<AlbumKey> {
+        if !self.search.trim().is_empty() || self.albums_mode == AlbumsMode::All {
+            return self.library.matching_albums(&self.search);
+        }
+        self.library
+            .tree
+            .iter()
+            .flat_map(|folder| {
+                folder
+                    .subfolders
+                    .iter()
+                    .flat_map(|subfolder| subfolder.albums.iter().cloned())
+            })
+            .collect()
     }
 
     /// Альбомы после указанного — по порядку панели.
-    fn albums_after(&self, album: &str) -> Vec<String> {
-        albums_after(&self.visible_album_names(), album)
+    fn albums_after(&self, album: &AlbumKey) -> Vec<AlbumKey> {
+        albums_after(&self.ordered_albums(), album)
     }
 
     /// Альбомы перед указанным — по порядку панели, ближайший первым.
-    fn albums_before(&self, album: &str) -> Vec<String> {
-        albums_before(&self.visible_album_names(), album)
+    fn albums_before(&self, album: &AlbumKey) -> Vec<AlbumKey> {
+        albums_before(&self.ordered_albums(), album)
     }
 
     /// Содержимое развёрнутого альбома: треки по номеру и кнопка «назад».
-    fn draw_album_tracks(&mut self, ui: &mut Ui, name: &str, palette: &Palette) {
-        let tracks: Vec<Track> = self
-            .library
-            .albums
-            .get(name)
-            .map(|album| album.tracks.clone())
-            .unwrap_or_default();
-        let artist = self
-            .library
-            .albums
-            .get(name)
-            .map(|album| album.artist.clone())
-            .unwrap_or_default();
+    fn draw_album_tracks(&mut self, ui: &mut Ui, key: &AlbumKey, palette: &Palette) {
+        let Some(album) = self.library.albums.get(key) else {
+            self.expanded_album = None;
+            return;
+        };
+        let count = album.tracks.len();
+        let artist = album.artist.clone();
+        let name = album.name.clone();
+        let place = folder_label(&key.folder, &key.subfolder);
 
         // Кнопка «назад» и заголовок альбома.
         let (back_rect, back) =
@@ -1905,10 +2507,11 @@ impl SatoriaApp {
             return;
         }
 
+        let count_text = format!("{count} {}", plural_tracks(count));
         let subtitle = if artist.is_empty() {
-            format!("{} {}", tracks.len(), plural_tracks(tracks.len()))
+            format!("{count_text} · {place}")
         } else {
-            format!("{artist} · {} {}", tracks.len(), plural_tracks(tracks.len()))
+            format!("{artist} · {count_text} · {place}")
         };
         let title_text = format!("{name} · {subtitle}");
         // Заголовок занимает место в потоке: раньше он рисовался краской в
@@ -1937,20 +2540,22 @@ impl SatoriaApp {
         // Треки идут прямо в списке: прокрутка работает по всей панели, а
         // строки обрезаются её видимой областью.
         ui.add_space(4.0);
-        for track in tracks {
-            self.track_row(ui, &track, false, false, palette);
+        let tracks: Vec<Track> = album.tracks.clone();
+        for track in &tracks {
+            self.track_row(ui, track, false, false, false, palette);
         }
     }
 
-    /// Блок альбома: обложка, название, исполнитель, число треков.
-    fn album_row(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        artist: &str,
-        count: usize,
-        palette: &Palette,
-    ) {
+    /// Блок альбома: обложка, название, исполнитель, число треков, папка.
+    fn album_row(&mut self, ui: &mut Ui, row: &AlbumRow, palette: &Palette) {
+        let AlbumRow {
+            key,
+            name,
+            artist,
+            count,
+            place,
+            cover,
+        } = row;
         let height = 52.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
@@ -1970,14 +2575,8 @@ impl SatoriaApp {
             Pos2::new(rect.left() + 8.0 + cover_size * 0.5, rect.center().y),
             Vec2::splat(cover_size),
         );
-        let cover_track = self
-            .library
-            .albums
-            .get(name)
-            .and_then(|album| album.tracks.first())
-            .cloned();
-        match cover_track {
-            Some(track) => self.mini_cover(painter, cover_rect, &track, palette),
+        match cover {
+            Some(cover) => self.mini_cover(painter, cover_rect, cover, palette),
             None => self.icons.draw(
                 painter,
                 cover_rect.center(),
@@ -1999,10 +2598,11 @@ impl SatoriaApp {
             palette.text,
             response.hovered(),
         );
+        let tracks = format!("{count} {}", plural_tracks(*count));
         let subtitle = if artist.is_empty() {
-            format!("{} {}", count, plural_tracks(count))
+            format!("{tracks} · {place}")
         } else {
-            format!("{artist} · {} {}", count, plural_tracks(count))
+            format!("{artist} · {tracks} · {place}")
         };
         let subtitle_rect = Rect::from_min_size(
             Pos2::new(text_x, rect.bottom() - 21.0),
@@ -2029,17 +2629,21 @@ impl SatoriaApp {
             },
         );
         if response.clicked() {
-            self.expanded_album = Some(name.to_string());
+            self.expanded_album = Some(key.clone());
         }
     }
 
     /// Строка трека: номер, мини-обложка, название, исполнитель.
+    ///
+    /// `with_folder` добавляет к подписи папку трека — так её видно в
+    /// результатах поиска.
     fn track_row(
         &mut self,
         ui: &mut Ui,
         track: &Track,
         current: bool,
         removable: bool,
+        with_folder: bool,
         palette: &Palette,
     ) {
         let height = 50.0;
@@ -2081,7 +2685,7 @@ impl SatoriaApp {
             ),
             Vec2::splat(cover_size),
         );
-        self.mini_cover(painter, cover_rect, track, palette);
+        self.mini_cover(painter, cover_rect, &cover_source(track), palette);
         let text_x = cover_rect.max.x + 10.0;
         let reserved = if removable { 22.0 } else { 8.0 };
         let title_rect = Rect::from_min_size(
@@ -2100,7 +2704,17 @@ impl SatoriaApp {
             },
             response.hovered(),
         );
-        if !track.artist.is_empty() {
+        let subtitle = match (track.artist.is_empty(), with_folder) {
+            (true, false) => String::new(),
+            (true, true) => folder_label(&track.folder, &track.subfolder),
+            (false, false) => track.artist.clone(),
+            (false, true) => format!(
+                "{} · {}",
+                track.artist,
+                folder_label(&track.folder, &track.subfolder)
+            ),
+        };
+        if !subtitle.is_empty() {
             let artist_rect = Rect::from_min_size(
                 Pos2::new(text_x, rect.bottom() - 23.0),
                 Vec2::new((rect.right() - text_x - reserved).max(20.0), 14.0),
@@ -2108,7 +2722,7 @@ impl SatoriaApp {
             self.draw_row_text(
                 painter,
                 artist_rect,
-                &track.artist,
+                &subtitle,
                 FontId { size: 11.0, family: FontFamily::Proportional },
                 palette.text_muted,
                 response.hovered(),
@@ -2190,16 +2804,21 @@ impl SatoriaApp {
     }
 
     /// Миниатюра обложки трека: обложка или стандартная заглушка.
-    fn mini_cover(&mut self, painter: &Painter, rect: Rect, track: &Track, palette: &Palette) {
-        let key = track.key();
+    fn mini_cover(&mut self, painter: &Painter, rect: Rect, cover: &CoverSource, palette: &Palette) {
+        let key = cover.key.clone();
         if !self.cover_cache.contains_key(&key) {
             let ctx = self.ctx.clone();
-            let bytes = match &track.artwork_bytes {
-                Some(bytes) => Some(bytes.clone()),
-                None => track
-                    .artwork_path
+            // Байты обложки читаются лениво, при первом показе: в строке
+            // панели их держать незачем — они весят сотни килобайт на трек.
+            let bytes = match cover.kind {
+                Some(CoverKind::Embedded) => {
+                    crate::audio::artwork::embedded_artwork(&cover.path)
+                }
+                Some(CoverKind::Sidecar) => cover
+                    .sidecar
                     .as_ref()
                     .and_then(|path| std::fs::read(path).ok()),
+                _ => None,
             };
             let texture = bytes
                 .and_then(|bytes| cover::decode_rgba(&bytes).ok())
@@ -2341,7 +2960,7 @@ impl SatoriaApp {
             }
             for key in &playlist.tracks {
                 if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
-                    self.track_row(ui, &track, false, false, palette);
+                    self.track_row(ui, &track, false, false, false, palette);
                 }
             }
         }
@@ -2361,7 +2980,7 @@ impl SatoriaApp {
         }
         for (index, key) in items.iter().enumerate() {
             if let Some(track) = self.library.tracks.iter().find(|t| t.key() == *key).cloned() {
-                self.track_row(ui, &track, index == position, true, palette);
+                self.track_row(ui, &track, index == position, true, false, palette);
             }
         }
     }
@@ -2371,7 +2990,7 @@ impl SatoriaApp {
         let Some(track) = self.library.tracks.iter().find(|t| t.key() == key).cloned() else {
             return;
         };
-        let album = track.album.clone();
+        let album = track.album_key();
         let keys: Vec<String> = self
             .library
             .albums
@@ -3583,19 +4202,89 @@ impl SatoriaApp {
     /// Сканирование идёт в отдельном потоке: окно остаётся отзывчивым,
     /// а результат подхватывается в следующем кадре.
     pub fn add_folder(&mut self, path: &Path) {
-        let folder = path.to_path_buf();
+        self.spawn_scan(ScanJob::Add(path.to_path_buf()));
+    }
+
+    /// Пересканировать добавленную папку.
+    fn rescan_folder(&mut self, folder: &Path) {
+        self.spawn_scan(ScanJob::Rescan(folder.to_path_buf()));
+    }
+
+    /// Пересканировать все папки: при запуске библиотека обновляется в фоне.
+    fn rescan_all_folders(&mut self) {
+        self.spawn_scan(ScanJob::RescanAll);
+    }
+
+    /// Убрать папку из библиотеки.
+    ///
+    /// Её треки уходят из библиотеки, плейлистов и очереди; файлы на диске
+    /// остаются.
+    fn remove_folder(&mut self, folder: &Path) {
+        let removed = self.library.remove_folder(folder);
+        self.playlists.retain_tracks(&removed);
+        self.queue.retain_tracks(&removed);
+        let _ = self.playlists.save();
+        self.cover_cache.retain(|key, _| !removed.contains(key));
+        self.rows_dirty = true;
+        self.prune_album_references();
+        self.save_library();
+        self.notify(format!(
+            "папка удалена: {} {}",
+            removed.len(),
+            plural_tracks(removed.len())
+        ));
+    }
+
+    /// Запустить фоновое сканирование.
+    ///
+    /// Правила библиотеки применяются в потоке к её копии, а индекс
+    /// сохраняется там же: окно не ждёт ни сканирования, ни записи.
+    fn spawn_scan(&mut self, job: ScanJob) {
+        if self.scan_result.is_some() {
+            self.notify("сканирование уже идёт");
+            return;
+        }
+        let notice = match &job {
+            ScanJob::Add(_) => "сканирование папки…",
+            ScanJob::Rescan(_) => "пересканирование папки…",
+            ScanJob::RescanAll => "обновление библиотеки…",
+        };
+        let mut library = self.library.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("satoria-scan".to_string())
             .spawn(move || {
-                let mut library = Library::new();
-                let result = library::scan_folder(&folder, &mut library);
-                let _ = sender.send((result, library));
+                let result = match &job {
+                    ScanJob::Add(folder) => library.add_folder(folder),
+                    ScanJob::Rescan(folder) => library.rescan_folder(folder),
+                    ScanJob::RescanAll => {
+                        let mut failure = None;
+                        for folder in library.folders.clone() {
+                            if let Err(reason) = library.rescan_folder(&folder) {
+                                failure = Some(reason);
+                            }
+                        }
+                        match failure {
+                            Some(reason) => Err(reason),
+                            None => Ok(library.len()),
+                        }
+                    }
+                };
+                let saved = match library::data_path() {
+                    Some(path) => library::save(&library, &path),
+                    None => Ok(()),
+                };
+                let _ = sender.send(ScanOutcome {
+                    job,
+                    result,
+                    library,
+                    saved,
+                });
             });
         match spawned {
             Ok(_) => {
                 self.scan_result = Some(receiver);
-                self.notify("сканирование папки…");
+                self.notify(notice);
             }
             Err(error) => {
                 self.notify(format!("сканирование не запущено: {error}"));
@@ -3608,41 +4297,76 @@ impl SatoriaApp {
         let Some(receiver) = &self.scan_result else {
             return;
         };
-        let Ok((result, library)) = receiver.try_recv() else {
+        let Ok(outcome) = receiver.try_recv() else {
             return;
         };
         self.scan_result = None;
+        let ScanOutcome {
+            job,
+            result,
+            library,
+            saved,
+        } = outcome;
         match result {
-            Ok(()) => {
-                for track in library.tracks {
-                    if !self.library.tracks.iter().any(|item| item.path == track.path) {
-                        self.library.tracks.push(track);
+            Ok(count) => {
+                self.library = library;
+                self.cover_cache.clear();
+                self.prune_album_references();
+                let message = match &job {
+                    ScanJob::Add(folder) if count == 0 => {
+                        format!("папка уже в библиотеке: {}", folder.display())
                     }
-                }
-                for (path, reason) in library.skipped {
-                    self.library.skipped.push((path, reason));
-                }
-                if !self
-                    .library
-                    .folders
-                    .iter()
-                    .any(|existing| existing == &library.folders[0])
-                {
-                    self.library.folders.extend(library.folders.clone());
-                }
-                self.library.rebuild();
-                let skipped = self.library.skipped.len();
-                self.notify(format!(
-                    "треков: {}{}",
-                    self.library.len(),
-                    if skipped > 0 {
-                        format!(", пропущено: {skipped}")
-                    } else {
-                        String::new()
+                    ScanJob::Add(folder) => format!(
+                        "папка добавлена: {} {} — {}",
+                        count,
+                        plural_tracks(count),
+                        folder.display()
+                    ),
+                    ScanJob::Rescan(_) => {
+                        format!("папка пересканирована: {} {}", count, plural_tracks(count))
                     }
-                ));
+                    ScanJob::RescanAll => {
+                        format!("библиотека обновлена: {} {}", count, plural_tracks(count))
+                    }
+                };
+                self.notify(message);
             }
-            Err(reason) => self.notify(reason),
+            Err(reason) => {
+                // Общее пересканирование могло пройти часть папок — его
+                // результат заменяет библиотеку; остальные отказы её не меняют.
+                if job == ScanJob::RescanAll {
+                    self.library = library;
+                    self.cover_cache.clear();
+                    self.prune_album_references();
+                }
+                self.notify(reason);
+            }
+        }
+        if let Err(reason) = saved {
+            self.notify(reason);
+        }
+    }
+
+    /// Убрать ссылки на альбомы, которых больше нет в библиотеке.
+    fn prune_album_references(&mut self) {
+        let albums = &self.library.albums;
+        if self
+            .expanded_album
+            .as_ref()
+            .is_some_and(|key| !albums.contains_key(key))
+        {
+            self.expanded_album = None;
+        }
+        self.album_chain.retain(|key| albums.contains_key(key));
+        self.album_chain_back.retain(|key| albums.contains_key(key));
+    }
+
+    /// Сохранить индекс библиотеки.
+    fn save_library(&mut self) {
+        if let Some(path) = library::data_path() {
+            if let Err(reason) = library::save(&self.library, &path) {
+                self.notify(reason);
+            }
         }
     }
 
@@ -4201,37 +4925,59 @@ fn volume_slider(ui: &mut Ui, rect: Rect, value: &mut f32, palette: &Palette) ->
     response
 }
 
-/// Порядок альбомов в панели библиотеки: по имени и с учётом поиска.
+/// Порядок альбомов в общем списке: по названию, затем по папке, с учётом поиска.
 ///
 /// Тот же порядок, что и в списке: переход к следующему альбому идёт именно
 /// по нему.
-pub fn visible_album_names(library: &Library, search: &str) -> Vec<String> {
+pub fn visible_albums(library: &Library, search: &str) -> Vec<AlbumKey> {
     let query = search.trim().to_lowercase();
-    library
+    let mut albums: Vec<AlbumKey> = library
         .albums
-        .values()
-        .filter(|album| {
+        .iter()
+        .filter(|(_, album)| {
             query.is_empty()
                 || album.name.to_lowercase().contains(&query)
                 || album.artist.to_lowercase().contains(&query)
         })
-        .map(|album| album.name.clone())
-        .collect()
+        .map(|(key, _)| key.clone())
+        .collect();
+    albums.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.folder.cmp(&b.folder))
+            .then_with(|| a.subfolder.cmp(&b.subfolder))
+    });
+    albums
 }
 
 /// Альбомы после указанного — по порядку панели.
-pub fn albums_after(albums: &[String], current: &str) -> Vec<String> {
+pub fn albums_after(albums: &[AlbumKey], current: &AlbumKey) -> Vec<AlbumKey> {
     let mut result = Vec::new();
     let mut found = false;
-    for name in albums {
+    for key in albums {
         if found {
-            result.push(name.clone());
+            result.push(key.clone());
         }
-        if name == current {
+        if key == current {
             found = true;
         }
     }
     result
+}
+
+/// Подпись места альбома или трека: папка и подпапка.
+///
+/// Для треков из корня папки — только имя папки.
+fn folder_label(folder: &Path, subfolder: &Path) -> String {
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| folder.to_string_lossy().to_string());
+    if subfolder == Path::new(library::ROOT_SUBFOLDER) {
+        name
+    } else {
+        format!("{name}/{}", subfolder.to_string_lossy())
+    }
 }
 
 /// Правильное окончание слова «трек» для числа.
@@ -4382,6 +5128,15 @@ pub fn format_time(duration: Duration) -> String {
 mod tests {
     use super::*;
 
+    /// Ключ альбома без папки — для проверок порядка.
+    fn album(name: &str) -> AlbumKey {
+        AlbumKey {
+            folder: PathBuf::new(),
+            subfolder: PathBuf::from(library::ROOT_SUBFOLDER),
+            name: name.to_string(),
+        }
+    }
+
     /// Цвета слоя сравниваются без альфы: egui хранит цвет premultiplied.
     fn color_near(color: Color32, wanted: Color32) -> bool {
         let alpha = color.a().max(1) as i32;
@@ -4475,7 +5230,7 @@ mod tests {
         // Внутри альбома кнопка «назад» переключает трек.
         let mut queue = Queue::new();
         queue.set_tracks(vec!["/music/a.mp3".to_string(), "/music/b.mp3".to_string()]);
-        let chain = vec!["/album/prev".to_string()];
+        let chain = vec![album("/album/prev")];
         queue.advance();
         assert_eq!(
             previous_action(&mut queue, &chain),
@@ -4484,7 +5239,7 @@ mod tests {
         // На первом треке альбома — переход к предыдущему альбому.
         assert_eq!(
             previous_action(&mut queue, &chain),
-            PreviousAction::Album("/album/prev".to_string())
+            PreviousAction::Album(album("/album/prev"))
         );
         // Без предыдущего альбома переключать нечего.
         assert_eq!(previous_action(&mut queue, &[]), PreviousAction::Stop);
@@ -4493,10 +5248,13 @@ mod tests {
     #[test]
     fn albums_before_are_nearest_first() {
         // Обратная цепочка альбомов — зеркало прямой: ближайший первым.
-        let albums = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        assert_eq!(albums_before(&albums, "c"), vec!["b".to_string(), "a".to_string()]);
-        assert_eq!(albums_before(&albums, "b"), vec!["a".to_string()]);
-        assert_eq!(albums_before(&albums, "a"), Vec::<String>::new());
+        let albums = vec![album("a"), album("b"), album("c")];
+        assert_eq!(
+            albums_before(&albums, &album("c")),
+            vec![album("b"), album("a")]
+        );
+        assert_eq!(albums_before(&albums, &album("b")), vec![album("a")]);
+        assert_eq!(albums_before(&albums, &album("a")), Vec::<AlbumKey>::new());
     }
 
     #[test]
@@ -5237,7 +5995,7 @@ mod tests {
     fn next_track_button_crosses_to_the_next_album() {
         let mut queue = Queue::new();
         queue.set_tracks(vec!["/music/a.mp3".to_string(), "/music/b.mp3".to_string()]);
-        let chain = vec!["/album/next".to_string()];
+        let chain = vec![album("/album/next")];
         // Внутри альбома кнопка переключает трек очереди.
         assert_eq!(
             next_action(&mut queue, &chain),
@@ -5323,17 +6081,20 @@ mod tests {
     fn next_album_follows_the_library_order() {
         // Когда треки альбома кончились, играет следующий альбом по порядку
         // панели, а не случайный и не тот же самый.
-        let albums: Vec<String> = ["Ambient", "Breakcore", "Rok"]
+        let albums: Vec<AlbumKey> = ["Ambient", "Breakcore", "Rok"]
             .iter()
-            .map(|name| name.to_string())
+            .map(|name| album(name))
             .collect();
         assert_eq!(
-            albums_after(&albums, "Ambient"),
-            vec!["Breakcore".to_string(), "Rok".to_string()]
+            albums_after(&albums, &album("Ambient")),
+            vec![album("Breakcore"), album("Rok")]
         );
-        assert_eq!(albums_after(&albums, "Rok"), Vec::<String>::new());
+        assert_eq!(albums_after(&albums, &album("Rok")), Vec::<AlbumKey>::new());
         // Альбома, которого нет в списке, — перехода не будет.
-        assert_eq!(albums_after(&albums, "Нет такого"), Vec::<String>::new());
+        assert_eq!(
+            albums_after(&albums, &album("Нет такого")),
+            Vec::<AlbumKey>::new()
+        );
     }
 
     #[test]
@@ -5349,11 +6110,14 @@ mod tests {
             track.track_number = Some(1);
             library.add(track);
         }
-        let all = visible_album_names(&library, "");
-        assert_eq!(all, vec!["Ambient".to_string(), "Breakcore".to_string()]);
-        let filtered = visible_album_names(&library, "break");
-        assert_eq!(filtered, vec!["Breakcore".to_string()]);
-        assert_eq!(albums_after(&filtered, "Breakcore"), Vec::<String>::new());
+        let all = visible_albums(&library, "");
+        assert_eq!(all, vec![album("Ambient"), album("Breakcore")]);
+        let filtered = visible_albums(&library, "break");
+        assert_eq!(filtered, vec![album("Breakcore")]);
+        assert_eq!(
+            albums_after(&filtered, &album("Breakcore")),
+            Vec::<AlbumKey>::new()
+        );
     }
 
     #[test]

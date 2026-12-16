@@ -97,6 +97,13 @@ impl Playlists {
         }
     }
 
+    /// Убрать треки из всех плейлистов.
+    pub fn retain_tracks(&mut self, keys: &[String]) {
+        for playlist in &mut self.items {
+            playlist.tracks.retain(|key| !keys.contains(key));
+        }
+    }
+
     /// Число плейлистов.
     pub fn len(&self) -> usize {
         self.items.len()

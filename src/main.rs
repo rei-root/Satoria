@@ -47,25 +47,59 @@ fn main() -> ExitCode {
         }
         cli::Command::Info { path } => info(&path),
         cli::Command::Palette { path } => palette(&path),
-        cli::Command::Scan { path } => scan(&path),
+        cli::Command::Scan { paths } => scan(&paths),
         cli::Command::Play { path, seconds } => play(&path, seconds),
         cli::Command::Run { file } => run(file),
     }
 }
 
-/// Индекс библиотеки по папке в JSON.
-fn scan(path: &Path) -> ExitCode {
+/// Индекс библиотеки по папкам в JSON.
+fn scan(paths: &[PathBuf]) -> ExitCode {
     let mut library = library::Library::new();
-    if let Err(error) = library::scan_folder(path, &mut library) {
-        eprintln!("satoria: {error}");
-        return ExitCode::from(2);
+    for path in paths {
+        if let Err(error) = library.add_folder(path) {
+            eprintln!("satoria: {error}");
+            return ExitCode::from(2);
+        }
     }
+    let folders: Vec<Value> = library
+        .tree
+        .iter()
+        .map(|folder| {
+            json!({
+                "path": folder.path.to_string_lossy(),
+                "tracks": folder.tracks,
+                "subfolders": folder.subfolders.iter().map(|subfolder| json!({
+                    "path": subfolder.path.to_string_lossy(),
+                    "albums": subfolder.albums.iter().map(|key| {
+                        let titles: Vec<String> = library
+                            .albums
+                            .get(key)
+                            .map(|album| {
+                                album
+                                    .tracks
+                                    .iter()
+                                    .map(|track| track.title.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "name": key.name,
+                            "tracks": titles,
+                        })
+                    }).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     let tracks: Vec<Value> = library
         .tracks
         .iter()
         .map(|track| {
             json!({
                 "path": track.path.to_string_lossy(),
+                "folder": track.folder.to_string_lossy(),
+                "subfolder": track.subfolder.to_string_lossy(),
                 "title": track.title,
                 "artist": track.artist,
                 "album": track.album,
@@ -83,6 +117,8 @@ fn scan(path: &Path) -> ExitCode {
                 "name": album.name,
                 "artist": album.artist,
                 "tracks": album.tracks.len(),
+                "folder": album.folder.to_string_lossy(),
+                "subfolder": album.subfolder.to_string_lossy(),
             })
         })
         .collect();
@@ -93,7 +129,7 @@ fn scan(path: &Path) -> ExitCode {
         .map(|(path, reason)| json!({ "path": path.to_string_lossy(), "reason": reason }))
         .collect();
     let value = json!({
-        "folder": path.to_string_lossy(),
+        "folders": folders,
         "tracks": tracks,
         "albums": albums,
         "artists": artists,

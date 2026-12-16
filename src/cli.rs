@@ -27,10 +27,10 @@ pub enum Command {
         /// Путь к изображению обложки.
         path: PathBuf,
     },
-    /// Сканировать папку и вывести индекс библиотеки в JSON.
+    /// Сканировать папки и вывести индекс библиотеки в JSON.
     Scan {
-        /// Путь к папке с музыкой.
-        path: PathBuf,
+        /// Папки с музыкой.
+        paths: Vec<PathBuf>,
     },
     /// Проиграть файл без окна и сообщить, как шло воспроизведение.
     Play {
@@ -49,7 +49,7 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria [ТРЕК]                 открыть окно, при желании сразу с треком
     satoria --info <ФАЙЛ>         метаданные трека в JSON
     satoria --palette <ОБЛОЖКА>   акцент и контрасты по обложке в JSON
-    satoria --scan <ПАПКА>        индекс библиотеки по папке в JSON
+    satoria --scan <ПАПКА>...     индекс библиотеки по папкам в JSON
     satoria --play <ФАЙЛ>        проиграть файл без окна и отчитаться в JSON
     satoria --seconds <N>        сколько секунд играть в режиме --play (по умолчанию 3)
     satoria --version             версия
@@ -79,10 +79,18 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 });
             }
             "--scan" => {
-                let value = iter.next().ok_or("--scan требует путь к папке")?;
-                return Ok(Command::Scan {
-                    path: PathBuf::from(value),
-                });
+                // Все следующие аргументы — папки, до первого флага.
+                let mut paths = Vec::new();
+                for value in iter.by_ref() {
+                    if value.starts_with('-') {
+                        return Err(format!("неизвестный аргумент: {value}"));
+                    }
+                    paths.push(PathBuf::from(value));
+                }
+                if paths.is_empty() {
+                    return Err("--scan требует путь к папке".to_string());
+                }
+                return Ok(Command::Scan { paths });
             }
             "--play" => {
                 let value = iter.next().ok_or("--play требует путь к файлу")?;
@@ -158,9 +166,21 @@ mod tests {
         assert_eq!(
             parse(&args(&["--scan", "/tmp/music"])).unwrap(),
             Command::Scan {
-                path: PathBuf::from("/tmp/music")
+                paths: vec![PathBuf::from("/tmp/music")]
             }
         );
+    }
+
+    #[test]
+    fn scan_takes_several_folders() {
+        assert_eq!(
+            parse(&args(&["--scan", "/tmp/a", "/tmp/b"])).unwrap(),
+            Command::Scan {
+                paths: vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")]
+            }
+        );
+        assert!(parse(&args(&["--scan"])).is_err());
+        assert!(parse(&args(&["--scan", "/tmp/a", "--nope"])).is_err());
     }
 
     #[test]

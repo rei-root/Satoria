@@ -1,0 +1,81 @@
+# Слой unit задачи 020-satoria-library-folders.
+- id: T020_unit_same_named_albums
+  layer: unit
+  covers: [R1, R5, AC1, AC3]
+  file: tests/unit/test_library_folders.py
+  fn: test_same_named_albums_stay_in_their_folders
+- id: T020_unit_subfolder_tree
+  layer: unit
+  covers: [R1, AC2]
+  file: tests/unit/test_library_folders.py
+  fn: test_subfolders_are_listed_with_their_albums
+- id: T020_unit_root_group
+  layer: unit
+  covers: [R8, AC2]
+  file: tests/unit/test_library_folders.py
+  fn: test_tracks_in_folder_root_form_their_own_group
+- id: T020_unit_recursive_scan
+  layer: unit
+  covers: [R3]
+  file: tests/unit/test_library_folders.py
+  fn: test_subfolder_tracks_are_scanned_and_hidden_folders_are_skipped
+- id: T020_unit_nested_folder
+  layer: unit
+  covers: [R9]
+  file: tests/unit/test_library_folders.py
+  fn: test_nested_added_folder_does_not_duplicate_tracks
+- id: T020_unit_folder_counts
+  layer: unit
+  covers: [R2, AC4]
+  file: tests/unit/test_library_folders.py
+  fn: test_folder_list_counts_its_tracks
+- id: T020_unit_rescan
+  layer: unit
+  covers: [R2, AC4]
+  file: tests/unit/test_library_folders.py
+  fn: test_rescan_replaces_folder_contents
+- id: T020_unit_remove_folder
+  layer: unit
+  covers: [R2, R11, R12, AC5]
+  file: tests/unit/test_library_folders.py
+  fn: test_removed_folder_leaves_no_tracks
+- id: T020_unit_remove_from_playlists
+  layer: unit
+  covers: [R11, AC5]
+  file: tests/unit/test_library_folders.py
+  fn: test_removed_folder_tracks_leave_playlists_and_queue
+- id: T020_unit_save_load
+  layer: unit
+  covers: [R2, R10, AC6]
+  file: tests/unit/test_library_folders.py
+  fn: test_library_survives_save_and_load
+- id: T020_unit_search_folder
+  layer: unit
+  covers: [R4, AC7]
+  file: tests/unit/test_library_folders.py
+  fn: test_search_reports_the_folder
+- id: T020_unit_broken_file
+  layer: unit
+  covers: [AC9]
+  file: tests/unit/test_library_folders.py
+  fn: test_broken_file_does_not_stop_folder_scan
+- id: T020_unit_view_switcher
+  layer: unit
+  covers: [R1, R5, AC3]
+  file: tests/unit/test_library_folders.py
+  fn: test_view_switcher_offers_folders_and_all_albums
+- id: T020_unit_folder_list_ui
+  layer: unit
+  covers: [R2, AC4]
+  file: tests/unit/test_library_folders.py
+  fn: test_folder_list_offers_rescan_and_remove
+- id: T020_unit_start_rescan
+  layer: unit
+  covers: [R6, AC6]
+  file: tests/unit/test_library_folders.py
+  fn: test_library_is_loaded_and_rescanned_on_start
+- id: T020_unit_scan_background
+  layer: unit
+  covers: [R7, AC8]
+  file: tests/unit/test_library.py
+  fn: test_scan_can_run_in_background_thread

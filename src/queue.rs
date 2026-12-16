@@ -127,6 +127,27 @@ impl Queue {
         true
     }
 
+    /// Убрать треки из очереди.
+    ///
+    /// Позиция сдвигается на число убранных перед ней треков. Если убран
+    /// текущий трек, позиция встаёт на трек перед ним: кнопка «вперёд» и
+    /// автопереход ведут к треку, который шёл следом.
+    pub fn retain_tracks(&mut self, keys: &[String]) {
+        let removed = |key: &String| keys.contains(key);
+        let position = self.position.min(self.items.len());
+        let before = self.items[..position]
+            .iter()
+            .filter(|key| removed(key))
+            .count();
+        let current_removed = self.items.get(position).map(removed).unwrap_or(false);
+        self.items.retain(|key| !removed(key));
+        self.original.retain(|key| !removed(key));
+        let shift = before + usize::from(current_removed);
+        self.position = position
+            .saturating_sub(shift)
+            .min(self.items.len().saturating_sub(1));
+    }
+
     /// Очистить очередь.
     pub fn clear(&mut self) {
         self.items.clear();

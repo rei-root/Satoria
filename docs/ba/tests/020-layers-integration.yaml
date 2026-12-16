@@ -1,0 +1,21 @@
+# Слой integration задачи 020-satoria-library-folders.
+- id: T020_int_two_folders
+  layer: integration
+  covers: [R1, R5, AC1]
+  file: tests/integration/test_library_folders_cli.py
+  fn: test_scan_two_folders_keeps_albums_apart
+- id: T020_int_folder_tree
+  layer: integration
+  covers: [R1, R8, AC2]
+  file: tests/integration/test_library_folders_cli.py
+  fn: test_scan_reports_folder_tree
+- id: T020_int_nested_folder
+  layer: integration
+  covers: [R9]
+  file: tests/integration/test_library_folders_cli.py
+  fn: test_scan_nested_folder_has_no_duplicates
+- id: T020_int_broken_file
+  layer: integration
+  covers: [AC9]
+  file: tests/integration/test_library_folders_cli.py
+  fn: test_scan_keeps_broken_file_out_of_folder_tree

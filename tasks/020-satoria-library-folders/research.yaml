@@ -97,3 +97,90 @@ entries:
     rationale: Владелец не запрашивал; до 20 000 треков индекс помещается в память
       (вопрос F7), как решено в задаче 003.
   recorded_at: '2026-12-14T12:48:06+00:00'
+- id: SRC-020-05
+  phase: код
+  kind: api
+  title: 'ignore 0.4.35 — WalkBuilder: рекурсивный обход и фильтры'
+  findings: 'WalkBuilder строит рекурсивный итератор по каталогу. По умолчанию включены
+    фильтры hidden, parents, ignore, git_ignore, git_global и git_exclude; follow_links
+    выключен. Скрытый путь пропускается, если он не был внесён в белый список раньше.
+    parents(false) отключает чтение файлов игнорирования из родительских каталогов.
+    sort_by_file_path задаёт порядок обхода и не действует в параллельном итераторе.
+    Для нескольких каталогов рекомендуется add, а не несколько Walk. Взято: текущие
+    настройки обхода — hidden(true), git_ignore(true), parents(false) — без изменений;
+    пути из итератора используются как есть. Избегано: follow_links и build_parallel
+    — владелец оставил обход как сейчас.'
+  url: https://docs.rs/ignore/0.4.35/ignore/struct.WalkBuilder.html
+  version: 0.4.35
+  currency_evidence: 'crates.io API: max_stable_version 0.4.35 (2026-11-22); страница
+    docs.rs прочитана 2026-12-14; в Cargo.lock проекта 0.4.35'
+  topics:
+  - 'new, add, build: рекурсивный обход'
+  - hidden, git_ignore, parents, ignore
+  - follow_links
+  - sort_by_file_path
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-15T10:55:15+00:00'
+- id: SRC-020-06
+  phase: код
+  kind: api
+  title: serde_json 1.0.157 — json!, Value, разбор
+  findings: 'json! собирает Value из литерала; в элемент массива или значение объекта
+    можно интерполировать любое выражение, реализующее Serialize, а в ключ — Into<String>;
+    макрос паникует, если сериализация интерполированного значения провалилась. В
+    проекте настройки и плейлисты уже пишутся через json! и разбираются через Value::get/as_str/as_u64/as_array
+    — индекс библиотеки делается теми же средствами. Избегано: serde derive — лишняя
+    зависимость.'
+  url: https://docs.rs/serde_json/1.0.157/serde_json/macro.json.html
+  version: 1.0.157
+  currency_evidence: 'crates.io API: max_stable_version 1.0.157 (2026-12-07); страница
+    docs.rs прочитана 2026-12-14; в Cargo.lock проекта 1.0.157'
+  topics:
+  - 'json!: сборка Value из литерала и интерполяция'
+  - Value::get, as_str, as_u64, as_array
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-15T10:55:15+00:00'
+- id: SRC-020-07
+  phase: код
+  kind: api
+  title: Rust std — std::fs::canonicalize
+  findings: 'canonicalize возвращает канонический абсолютный путь с нормализованными
+    компонентами и разрешёнными символическими ссылками; на Unix соответствует realpath.
+    Ошибка — если пути нет или промежуточный компонент не каталог. Взято: сравнение
+    папок по каноническому пути, чтобы одно и то же место, введённое по-разному, не
+    добавлялось дважды; в индекс и в отчёт пишется путь, как его дал пользователь.
+    Избегано: замена путей треков на канонические — это сломало бы сохранённые плейлисты
+    и последний трек.'
+  url: https://doc.rust-lang.org/std/fs/fn.canonicalize.html
+  version: 1.99.1
+  currency_evidence: 'Страница std прочитана 2026-12-14; rustc --version: 1.99.1 (58cf8f9c3
+    2026-10-13)'
+  topics:
+  - 'canonicalize: канонический абсолютный путь'
+  - 'Ошибки: пути нет, промежуточный компонент не каталог'
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-15T10:55:15+00:00'
+- id: SRC-020-08
+  phase: код
+  kind: api
+  title: egui 0.38.0 — вызовы панели библиотеки
+  findings: 'Ui::interact(&self, rect, id, sense) -> Response и Ui::allocate_exact_size(&mut
+    self, desired_size, sense) -> (Rect, Response) в 0.38.0 те же, что использует
+    панель библиотеки в app.rs. Дерево папок и список папок рисуются этими же вызовами
+    и ScrollArea::vertical, без новых виджетов. Избегано: CollapsingState и другие
+    готовые виджеты — строки панели нарисованы вручную, и вид должен остаться тем
+    же.'
+  url: https://docs.rs/egui/0.38.0/egui/struct.Ui.html
+  version: 0.38.0
+  currency_evidence: 'crates.io API: max_stable_version 0.38.0 (2026-12-01); сигнатуры
+    сверены с исходником egui-0.38.0 в ~/.cargo/registry 2026-12-14; в Cargo.lock
+    проекта 0.38.0'
+  topics:
+  - Ui::interact и Ui::allocate_exact_size
+  - ScrollArea::vertical и Ui::painter
+  deprecated_apis: []
+  applies_to: []
+  recorded_at: '2026-12-15T10:55:15+00:00'

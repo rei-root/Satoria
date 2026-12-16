@@ -89,6 +89,8 @@ pub struct Settings {
     pub tempo_reactive: bool,
     /// Панель библиотеки свёрнута.
     pub library_collapsed: bool,
+    /// Как показаны альбомы в панели: деревом по папкам или общим списком.
+    pub albums_mode: String,
     /// Ширина окна.
     pub window_width: f32,
     /// Высота окна.
@@ -116,6 +118,7 @@ impl Default for Settings {
             reduce_motion: false,
             tempo_reactive: true,
             library_collapsed: false,
+            albums_mode: "ByFolders".to_string(),
             window_width: 1280.0,
             window_height: 760.0,
             window_x: None,
@@ -175,6 +178,7 @@ impl Settings {
             "reduce_motion": self.reduce_motion,
             "tempo_reactive": self.tempo_reactive,
             "library_collapsed": self.library_collapsed,
+            "albums_mode": self.albums_mode,
             "window": {
                 "width": self.window_width,
                 "height": self.window_height,
@@ -238,6 +242,9 @@ impl Settings {
         }
         if let Some(value) = raw.get("library_collapsed").and_then(Value::as_bool) {
             settings.library_collapsed = value;
+        }
+        if let Some(value) = raw.get("albums_mode").and_then(Value::as_str) {
+            settings.albums_mode = value.to_string();
         }
         if let Some(window) = raw.get("window") {
             if let Some(value) = window.get("width").and_then(Value::as_f64) {

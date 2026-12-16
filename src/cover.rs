@@ -25,6 +25,25 @@ impl CoverKind {
             CoverKind::Placeholder => "плейсхолдер",
         }
     }
+
+    /// Имя источника обложки для сохранения в индексе библиотеки.
+    pub fn name(self) -> &'static str {
+        match self {
+            CoverKind::Embedded => "embedded",
+            CoverKind::Sidecar => "sidecar",
+            CoverKind::Placeholder => "placeholder",
+        }
+    }
+
+    /// Источник обложки по имени из индекса.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "embedded" => Some(CoverKind::Embedded),
+            "sidecar" => Some(CoverKind::Sidecar),
+            "placeholder" => Some(CoverKind::Placeholder),
+            _ => None,
+        }
+    }
 }
 
 /// Результат поиска обложки.

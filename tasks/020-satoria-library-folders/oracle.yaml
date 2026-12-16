@@ -1,0 +1,48 @@
+task_id: 020-satoria-library-folders
+oracle:
+  path: bin/check-library-folders.sh
+  command: bash bin/check-library-folders.sh
+  sha256: 99c78a9ccde5746b45707c23693c4753e353981eb9e85317f4cb3468ce4c61a8
+  recorded_at: '2026-12-14T13:44:03+00:00'
+red_output: "=== 3/6 две папки с одноимёнными альбомами ===\nTraceback (most recent\
+  \ call last):\n  File \"<string>\", line 6, in <module>\n    assert \"folders\"\
+  \ in data, f\"в отчёте нет дерева папок, ключи отчёта: {sorted(data)}\"\n      \
+  \     ^^^^^^^^^^^^^^^^^\nAssertionError: в отчёте нет дерева папок, ключи отчёта:\
+  \ ['albums', 'artists', 'folder', 'skipped', 'tracks']"
+passability: 'Проходимость доказана в одноразовом воркдереве /tmp/satoria-020-pass:
+
+  ветка main, поверх неё оракул и правка четырёх файлов (src/cli.rs,
+
+  src/library.rs, src/main.rs, src/audio/artwork.rs; 143 строки добавлено,
+
+  24 удалено). `bash bin/check-library-folders.sh` проходит с кодом 0:
+
+  релизная сборка, 187 тестов, две папки с тремя одноимёнными альбомами
+
+  «Rock» не смешаны, дерево подпапок папки A — «.», «Jazz», «Rock»,
+
+  вложенная папка не даёт дубликатов, папка без прав не роняет
+
+  сканирование. Воркдерево выброшено.'
+records:
+- id: O020_library_folders_check
+  red_output: "=== 3/6 две папки с одноимёнными альбомами ===\nTraceback (most recent\
+    \ call last):\n  File \"<string>\", line 6, in <module>\n    assert \"folders\"\
+    \ in data, f\"в отчёте нет дерева папок, ключи отчёта: {sorted(data)}\"\n    \
+    \       ^^^^^^^^^^^^^^^^^\nAssertionError: в отчёте нет дерева папок, ключи отчёта:\
+    \ ['albums', 'artists', 'folder', 'skipped', 'tracks']"
+  passability: 'Проходимость доказана в одноразовом воркдереве /tmp/satoria-020-pass:
+
+    ветка main, поверх неё оракул и правка четырёх файлов (src/cli.rs,
+
+    src/library.rs, src/main.rs, src/audio/artwork.rs; 143 строки добавлено,
+
+    24 удалено). `bash bin/check-library-folders.sh` проходит с кодом 0:
+
+    релизная сборка, 187 тестов, две папки с тремя одноимёнными альбомами
+
+    «Rock» не смешаны, дерево подпапок папки A — «.», «Jazz», «Rock»,
+
+    вложенная папка не даёт дубликатов, папка без прав не роняет
+
+    сканирование. Воркдерево выброшено.'
