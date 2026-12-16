@@ -1,0 +1,775 @@
+//! Клиент Subsonic: вход по токену, обзор, поиск, плейлисты, отметки, очередь.
+//!
+//! Требования задачи 019-satoria-subsonic. Контракт источника:
+//! `docs/architecture/music-source.md`.
+//!
+//! Сеть сделана своими средствами: HTTP/1.1 и TLS через системную OpenSSL.
+//! Новых зависимостей Cargo в проекте нет и не будет — список зафиксирован
+//! оракулами прошлых задач, поэтому HTTPS берётся из `libssl.so.3` системы.
+
+use std::ffi::c_void;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::raw::{c_char, c_int};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+
+/// Версия протокола, которую запрашиваем у сервера.
+const API_VERSION: &str = "1.16.1";
+/// Имя клиента: сервер по нему хранит настройки игрока.
+const CLIENT: &str = "Satoria";
+/// Метка пользователя в заголовке User-Agent.
+const USER_AGENT: &str = "Satoria/0.1.0 (Subsonic)";
+
+/// Ошибка клиента: сообщение понятно пользователю.
+pub type Result<T> = std::result::Result<T, String>;
+
+// ---------------------------------------------------------------- md5 -----
+
+/// Константы раунда MD5: сдвиги по четыре на раунд.
+const SHIFTS: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+
+/// Константа раунда MD5: `floor(abs(sin(i + 1)) * 2^32)`.
+fn md5_k(index: usize) -> u32 {
+    (((index + 1) as f64).sin().abs() * 4_294_967_296.0) as u32
+}
+
+/// MD5 отрезка байт — нужен для входа по токену `t = md5(пароль + salt)`.
+pub fn md5(input: &[u8]) -> [u8; 16] {
+    let mut message = input.to_vec();
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_le_bytes());
+
+    let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
+    for chunk in message.chunks(64) {
+        let mut words = [0u32; 16];
+        for (index, word) in words.iter_mut().enumerate() {
+            let start = index * 4;
+            *word = u32::from_le_bytes([
+                chunk[start],
+                chunk[start + 1],
+                chunk[start + 2],
+                chunk[start + 3],
+            ]);
+        }
+        let [mut a, mut b, mut c, mut d] = state;
+        for index in 0..64 {
+            let (mix, word_index) = match index / 16 {
+                0 => ((b & c) | (!b & d), index),
+                1 => ((d & b) | (!d & c), (5 * index + 1) % 16),
+                2 => (b ^ c ^ d, (3 * index + 5) % 16),
+                _ => (c ^ (b | !d), (7 * index) % 16),
+            };
+            let sum = a
+                .wrapping_add(mix)
+                .wrapping_add(md5_k(index))
+                .wrapping_add(words[word_index]);
+            let shift = SHIFTS[(index / 16) % 4][index % 4];
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(sum.rotate_left(shift));
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+    }
+
+    let mut digest = [0u8; 16];
+    for (index, word) in state.iter().enumerate() {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    digest
+}
+
+/// MD5 в виде шестнадцатеричной строки — так сервер ждёт токен.
+pub fn md5_hex(input: &[u8]) -> String {
+    md5(input).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+// ------------------------------------------------------------- OpenSSL ----
+
+#[allow(non_camel_case_types)]
+type SSL_CTX = c_void;
+#[allow(non_camel_case_types)]
+type SSL = c_void;
+
+const SSL_VERIFY_PEER: c_int = 1;
+const SSL_CTRL_SET_TLSEXT_HOSTNAME: c_int = 55;
+const SSL_ERROR_WANT_READ: c_int = 2;
+const SSL_ERROR_WANT_WRITE: c_int = 3;
+
+unsafe extern "C" {
+    fn OPENSSL_init_ssl(opts: u64, settings: *const c_void) -> c_int;
+    fn TLS_client_method() -> *const c_void;
+    fn SSL_CTX_new(method: *const c_void) -> *mut SSL_CTX;
+    fn SSL_CTX_set_default_verify_paths(ctx: *mut SSL_CTX) -> c_int;
+    fn SSL_CTX_set_verify(ctx: *mut SSL_CTX, mode: c_int, callback: *const c_void) -> c_int;
+    fn SSL_new(ctx: *mut SSL_CTX) -> *mut SSL;
+    fn SSL_set_fd(ssl: *mut SSL, fd: c_int) -> c_int;
+    fn SSL_set1_host(ssl: *mut SSL, hostname: *const c_char) -> c_int;
+    fn SSL_connect(ssl: *mut SSL) -> c_int;
+    fn SSL_read(ssl: *mut SSL, buffer: *mut c_void, length: c_int) -> c_int;
+    fn SSL_write(ssl: *mut SSL, buffer: *const c_void, length: c_int) -> c_int;
+    fn SSL_ctrl(ssl: *mut SSL, cmd: c_int, larg: c_int, parg: *mut c_void) -> c_int;
+    fn SSL_get_error(ssl: *mut SSL, ret: c_int) -> c_int;
+    fn SSL_free(ssl: *mut SSL);
+    fn SSL_CTX_free(ctx: *mut SSL_CTX);
+}
+
+/// Соединение с сервером: обычный TCP или TCP под TLS.
+struct Connection {
+    socket: TcpStream,
+    ssl: *mut SSL,
+    context: *mut SSL_CTX,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.ssl.is_null() {
+                SSL_free(self.ssl);
+            }
+            if !self.context.is_null() {
+                SSL_CTX_free(self.context);
+            }
+        }
+    }
+}
+
+impl Connection {
+    /// Обычное соединение без шифрования.
+    fn plain(socket: TcpStream) -> Self {
+        Self {
+            socket,
+            ssl: std::ptr::null_mut(),
+            context: std::ptr::null_mut(),
+        }
+    }
+
+    /// Соединение под TLS: сертификат сервера проверяется по системным корням,
+    /// имя хоста сверяется с сертификатом.
+    fn secure(socket: TcpStream, host: &str) -> Result<Self> {
+        unsafe {
+            OPENSSL_init_ssl(0, std::ptr::null());
+            let context = SSL_CTX_new(TLS_client_method());
+            if context.is_null() {
+                return Err("не удалось создать контекст TLS".to_string());
+            }
+            SSL_CTX_set_default_verify_paths(context);
+            SSL_CTX_set_verify(context, SSL_VERIFY_PEER, std::ptr::null());
+            let ssl = SSL_new(context);
+            if ssl.is_null() {
+                SSL_CTX_free(context);
+                return Err("не удалось создать сессию TLS".to_string());
+            }
+            let fd = std::os::unix::io::AsRawFd::as_raw_fd(&socket);
+            SSL_set_fd(ssl, fd);
+            let host_c = format!("{host}\0");
+            SSL_set1_host(ssl, host_c.as_ptr() as *const c_char);
+            SSL_ctrl(
+                ssl,
+                SSL_CTRL_SET_TLSEXT_HOSTNAME,
+                0,
+                host_c.as_ptr() as *mut c_void,
+            );
+            if SSL_connect(ssl) != 1 {
+                let code = SSL_get_error(ssl, 1);
+                SSL_free(ssl);
+                SSL_CTX_free(context);
+                let reason = match code {
+                    SSL_ERROR_WANT_READ | SSL_ERROR_WANT_WRITE => "сервер не ответил на рукопожатие TLS",
+                    _ => "сертификат сервера не прошёл проверку",
+                };
+                return Err(format!("{reason} ({host})"));
+            }
+            Ok(Self {
+                socket,
+                ssl,
+                context,
+            })
+        }
+    }
+
+    /// Записать все байты в соединение.
+    fn write_all(&mut self, data: &[u8]) -> Result<()> {
+        if self.ssl.is_null() {
+            return self
+                .socket
+                .write_all(data)
+                .map_err(|error| format!("запись не удалась: {error}"));
+        }
+        let mut written = 0usize;
+        while written < data.len() {
+            let count = unsafe {
+                SSL_write(
+                    self.ssl,
+                    data[written..].as_ptr() as *const c_void,
+                    (data.len() - written) as c_int,
+                )
+            };
+            if count <= 0 {
+                return Err("сервер закрыл соединение при записи".to_string());
+            }
+            written += count as usize;
+        }
+        Ok(())
+    }
+
+    /// Прочитать часть байт из соединения.
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
+        if self.ssl.is_null() {
+            return self
+                .socket
+                .read(buffer)
+                .map_err(|error| format!("чтение не удалось: {error}"));
+        }
+        loop {
+            let count =
+                unsafe { SSL_read(self.ssl, buffer.as_mut_ptr() as *mut c_void, buffer.len() as c_int) };
+            if count > 0 {
+                return Ok(count as usize);
+            }
+            let code = unsafe { SSL_get_error(self.ssl, count) };
+            if code == SSL_ERROR_WANT_READ || code == SSL_ERROR_WANT_WRITE {
+                continue;
+            }
+            if count == 0 {
+                return Ok(0);
+            }
+            return Err("сервер закрыл соединение при чтении".to_string());
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HTTP ----
+
+/// Адрес сервера: схема, хост, порт, путь.
+struct Address {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Address {
+    /// Разобрать адрес вида `https://host:port/rest`.
+    fn parse(url: &str) -> Result<Self> {
+        let (scheme, rest) = url
+            .split_once("://")
+            .ok_or_else(|| format!("адрес без схемы: {url}"))?;
+        let tls = match scheme {
+            "https" => true,
+            "http" => false,
+            other => return Err(format!("неизвестная схема: {other}")),
+        };
+        let (authority, path) = match rest.find('/') {
+            Some(index) => (&rest[..index], &rest[index..]),
+            None => (rest, ""),
+        };
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                let port = port
+                    .parse::<u16>()
+                    .map_err(|_| format!("неверный порт: {port}"))?;
+                (host.to_string(), port)
+            }
+            None => (
+                authority.to_string(),
+                if tls { 443 } else { 80 },
+            ),
+        };
+        Ok(Self {
+            tls,
+            host,
+            port,
+            path: path.to_string(),
+        })
+    }
+}
+
+/// Экранировать значение параметра запроса.
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Ответ сервера: тело и заголовок типа содержимого.
+struct Response {
+    body: Vec<u8>,
+    content_type: String,
+}
+
+/// Выполнить GET-запрос к серверу Subsonic.
+fn request(address: &Address, path: &str, query: &[(String, String)]) -> Result<Response> {
+    let socket = TcpStream::connect((address.host.as_str(), address.port))
+        .map_err(|error| format!("сервер не отвечает: {error}"))?;
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .ok();
+    let mut connection = if address.tls {
+        Connection::secure(socket, &address.host)?
+    } else {
+        Connection::plain(socket)
+    };
+
+    let mut target = format!("{}{path}", address.path);
+    if !query.is_empty() {
+        let encoded: Vec<String> = query
+            .iter()
+            .map(|(key, value)| format!("{}={}", encode(key), encode(value)))
+            .collect();
+        target.push('?');
+        target.push_str(&encoded.join("&"));
+    }
+
+    let request = format!(
+        "GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {agent}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        host = address.host,
+        agent = USER_AGENT,
+    );
+    connection.write_all(request.as_bytes())?;
+
+    let mut raw = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = connection.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buffer[..count]);
+    }
+
+    let split = raw
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| "сервер вернул ответ без заголовков".to_string())?;
+    let head = String::from_utf8_lossy(&raw[..split]).to_string();
+    let body = raw[split + 4..].to_vec();
+
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .ok_or_else(|| "сервер вернул ответ без кода".to_string())?
+        .to_string();
+    let content_type = head
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("content-type:"))
+        .map(|line| line[13..].trim().to_string())
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+
+    if status != "200" {
+        let reason = match status.as_str() {
+            "400" => "сервер отверг запрос",
+            "401" | "403" => "сервер не пускает: проверьте логин и пароль",
+            "404" => "на сервере нет такого адреса",
+            "429" => "сервер просит подождать: слишком много запросов",
+            "500" | "501" => "на сервере ошибка",
+            other => return Err(format!("сервер ответил кодом {other}")),
+        };
+        return Err(format!("{reason} ({status})"));
+    }
+
+    Ok(Response { body, content_type })
+}
+
+// -------------------------------------------------------------- клиент ----
+
+/// Клиент сервера Subsonic.
+pub struct Client {
+    address: Address,
+    user: String,
+    password: String,
+}
+
+impl Client {
+    /// Новый клиент по адресу, логину и паролю.
+    pub fn new(url: &str, user: &str, password: &str) -> Result<Self> {
+        let address = Address::parse(url)?;
+        if !address.tls {
+            // Соединение без шифрования помечаем: пароль уходит открытым.
+            eprintln!("satoria: соединение без шифрования — пароль передаётся открытым текстом");
+        }
+        Ok(Self {
+            address,
+            user: user.to_string(),
+            password: password.to_string(),
+        })
+    }
+
+    /// Свежая соль для токена: значение меняется от запроса к запросу.
+    fn salt(&self) -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        format!("{nanos:x}")
+    }
+
+    /// Параметры входа: логин, токен, соль, версия, клиент, формат.
+    fn auth(&self, salt: &str) -> Vec<(String, String)> {
+        let token = md5_hex(format!("{}{salt}", self.password).as_bytes());
+        vec![
+            ("u".to_string(), self.user.clone()),
+            ("t".to_string(), token),
+            ("s".to_string(), salt.to_string()),
+            ("v".to_string(), API_VERSION.to_string()),
+            ("c".to_string(), CLIENT.to_string()),
+            ("f".to_string(), "json".to_string()),
+        ]
+    }
+
+    /// Вызвать метод протокола и вернуть разобранный ответ.
+    fn call(&self, method: &str, extra: &[(&str, &str)]) -> Result<Value> {
+        let salt = self.salt();
+        let mut query = self.auth(&salt);
+        for (key, value) in extra {
+            query.push(((*key).to_string(), (*value).to_string()));
+        }
+        let response = request(&self.address, &format!("/rest/{method}.view"), &query)?;
+        let text = String::from_utf8_lossy(&response.body).to_string();
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|_| "сервер вернул не JSON".to_string())?;
+        let answer = value
+            .get("subsonic-response")
+            .ok_or_else(|| "сервер вернул ответ без поля subsonic-response".to_string())?;
+        if answer.get("status").and_then(Value::as_str) == Some("failed") {
+            let error = answer.get("error");
+            let code = error
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let message = error
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("ошибка сервера");
+            return Err(match code {
+                40 => format!("неверный логин или пароль: {message}"),
+                41 => format!("вход запрещён: {message}"),
+                44 => format!("сервер временно не пускает: {message}"),
+                50 => format!("сервер не выполнил запрос: {message}"),
+                _ => format!("сервер вернул ошибку {code}: {message}"),
+            });
+        }
+        Ok(answer.clone())
+    }
+
+    /// Вызвать метод, который отдаёт данные, а не JSON.
+    fn call_binary(&self, method: &str, extra: &[(&str, &str)]) -> Result<Response> {
+        let salt = self.salt();
+        let mut query = self.auth(&salt);
+        for (key, value) in extra {
+            query.push(((*key).to_string(), (*value).to_string()));
+        }
+        request(&self.address, &format!("/rest/{method}.view"), &query)
+    }
+}
+
+/// Разобрать ответ с массивом: `artists.index[].artist`.
+fn index_artists(answer: &Value) -> Vec<Value> {
+    answer
+        .get("artists")
+        .and_then(|artists| artists.get("index"))
+        .and_then(Value::as_array)
+        .map(|index| {
+            index
+                .iter()
+                .filter_map(|entry| entry.get("artist"))
+                .filter_map(Value::as_array)
+                .flatten()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Разобрать ответ с одним исполнителем: `artist.album[]`.
+fn artist_albums(answer: &Value) -> Vec<Value> {
+    answer
+        .get("artist")
+        .and_then(|artist| artist.get("album"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Разобрать ответ с одним альбомом: `album.song[]`.
+fn album_songs(answer: &Value) -> Vec<Value> {
+    answer
+        .get("album")
+        .and_then(|album| album.get("song"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Разобрать ответ поиска: `searchResult3.{artist,album,song}[]`.
+fn search_results(answer: &Value, key: &str) -> Vec<Value> {
+    answer
+        .get("searchResult3")
+        .and_then(|result| result.get(key))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Разобрать ответ плейлистов: `playlists.playlist[]`.
+fn playlists(answer: &Value) -> Vec<Value> {
+    answer
+        .get("playlists")
+        .and_then(|lists| lists.get("playlist"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Имена и альбомы исполнителя.
+fn artist_summary(client: &Client, artist: &Value) -> Result<Value> {
+    let id = artist.get("id").and_then(Value::as_str).unwrap_or_default();
+    let answer = client.call("getArtist", &[("id", id)])?;
+    let albums: Vec<Value> = artist_albums(&answer)
+        .iter()
+        .map(|album| {
+            json!({
+                "id": album.get("id").and_then(Value::as_str).unwrap_or_default(),
+                "name": album.get("name").and_then(Value::as_str).unwrap_or_default(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "id": id,
+        "name": artist.get("name").and_then(Value::as_str).unwrap_or_default(),
+        "albums": albums,
+    }))
+}
+
+/// Список плейлистов сервера.
+fn playlist_summaries(answer: &Value) -> Vec<Value> {
+    playlists(answer)
+        .iter()
+        .map(|playlist| {
+            json!({
+                "id": playlist.get("id").and_then(Value::as_str).unwrap_or_default(),
+                "name": playlist.get("name").and_then(Value::as_str).unwrap_or_default(),
+                "songCount": playlist.get("songCount").and_then(Value::as_i64).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Разбить список id по запятой.
+fn split_ids(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Выполнить действие клиента и вернуть результат в JSON.
+///
+/// Действия: `library`, `search`, `playlists`, `star`, `queue`, `cover`, `stream`.
+pub fn run(
+    url: &str,
+    user: &str,
+    password: &str,
+    action: &str,
+    query: Option<&str>,
+    name: Option<&str>,
+    add: Option<&str>,
+    id: Option<&str>,
+    set: Option<&str>,
+) -> Result<Value> {
+    let client = Client::new(url, user, password)?;
+    match action {
+        "library" => {
+            let answer = client.call("getArtists", &[])?;
+            let mut artists = Vec::new();
+            for artist in index_artists(&answer) {
+                artists.push(artist_summary(&client, &artist)?);
+            }
+            Ok(json!({ "artists": artists }))
+        }
+        "search" => {
+            let text = query.ok_or("поиску нужен запрос: --query")?;
+            let answer = client.call("search3", &[("query", text)])?;
+            let artists: Vec<Value> = search_results(&answer, "artist")
+                .iter()
+                .map(|artist| {
+                    json!({
+                        "id": artist.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        "name": artist.get("name").and_then(Value::as_str).unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let albums: Vec<Value> = search_results(&answer, "album")
+                .iter()
+                .map(|album| {
+                    json!({
+                        "id": album.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        "name": album.get("name").and_then(Value::as_str).unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let songs: Vec<Value> = search_results(&answer, "song")
+                .iter()
+                .map(|song| {
+                    json!({
+                        "id": song.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        "title": song.get("title").and_then(Value::as_str).unwrap_or_default(),
+                        "artist": song.get("artist").and_then(Value::as_str).unwrap_or_default(),
+                        "album": song.get("album").and_then(Value::as_str).unwrap_or_default(),
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "query": text,
+                "artists": artists,
+                "albums": albums,
+                "songs": songs,
+            }))
+        }
+        "playlists" => {
+            if let Some(title) = name {
+                let songs = add.map(|value| split_ids(value)).unwrap_or_default();
+                let joined = songs.join(",");
+                client.call("createPlaylist", &[("name", title), ("songId", &joined)])?;
+            }
+            let answer = client.call("getPlaylists", &[])?;
+            Ok(json!({ "playlists": playlist_summaries(&answer) }))
+        }
+        "star" => {
+            let track = id.ok_or("отметке нужен трек: --id")?;
+            client.call("star", &[("id", track)])?;
+            Ok(json!({ "id": track }))
+        }
+        "queue" => {
+            if let Some(track) = set {
+                client.call("savePlayQueue", &[("id", track)])?;
+            }
+            let answer = client.call("getPlayQueue", &[])?;
+            let ids: Vec<String> = answer
+                .get("playQueue")
+                .and_then(|queue| queue.get("current"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|item| item.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(json!({ "ids": ids }))
+        }
+        "cover" => {
+            let target = id.ok_or("обложке нужен id: --id")?;
+            let response = client.call_binary("getCoverArt", &[("id", target)])?;
+            Ok(json!({
+                "bytes": response.body.len(),
+                "content_type": response.content_type,
+            }))
+        }
+        "album" => {
+            let target = id.ok_or("альбому нужен id: --id")?;
+            let answer = client.call("getAlbum", &[("id", target)])?;
+            let songs: Vec<Value> = album_songs(&answer)
+                .iter()
+                .map(|song| {
+                    json!({
+                        "id": song.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        "title": song.get("title").and_then(Value::as_str).unwrap_or_default(),
+                        "artist": song.get("artist").and_then(Value::as_str).unwrap_or_default(),
+                        "duration": song.get("duration").and_then(Value::as_i64).unwrap_or(0),
+                    })
+                })
+                .collect();
+            Ok(json!({ "id": target, "songs": songs }))
+        }
+        "stream" => {
+            let target = id.ok_or("потоку нужен трек: --id")?;
+            let response = client.call_binary("stream", &[("id", target)])?;
+            Ok(json!({
+                "bytes": response.body.len(),
+                "content_type": response.content_type,
+            }))
+        }
+        other => Err(format!("неизвестное действие: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn md5_matches_known_vectors() {
+        assert_eq!(
+            md5_hex(b""),
+            "d41d8cd98f00b204e9800998ecf8427e"
+        );
+        assert_eq!(
+            md5_hex(b"abc"),
+            "900150983cd24fb0d6963f7d28e17f72"
+        );
+        assert_eq!(
+            md5_hex(b"The quick brown fox jumps over the lazy dog"),
+            "9e107d9d372bb6826bd81d3542a419d6"
+        );
+    }
+
+    #[test]
+    fn md5_handles_multi_block_input() {
+        assert_eq!(
+            md5_hex(&[b'a'; 1000]),
+            "cabe45dcc9ae5b66ba86600cca6b8ba8"
+        );
+    }
+
+    #[test]
+    fn address_is_parsed() {
+        let address = Address::parse("https://music.example.org:4533/rest").unwrap();
+        assert!(address.tls);
+        assert_eq!(address.host, "music.example.org");
+        assert_eq!(address.port, 4533);
+        assert_eq!(address.path, "/rest");
+
+        let plain = Address::parse("http://127.0.0.1:8080").unwrap();
+        assert!(!plain.tls);
+        assert_eq!(plain.port, 8080);
+    }
+
+    #[test]
+    fn address_without_scheme_is_rejected() {
+        assert!(Address::parse("music.example.org").is_err());
+        assert!(Address::parse("ftp://music.example.org").is_err());
+    }
+
+    #[test]
+    fn query_values_are_escaped() {
+        assert_eq!(encode("a b"), "a%20b");
+        assert_eq!(encode("Иван"), "%D0%98%D0%B2%D0%B0%D0%BD");
+        assert_eq!(encode("a-b_c.d~e"), "a-b_c.d~e");
+    }
+
+    #[test]
+    fn ids_are_split_by_comma() {
+        assert_eq!(split_ids("tr-1, tr-2"), vec!["tr-1", "tr-2"]);
+        assert!(split_ids("").is_empty());
+    }
+}

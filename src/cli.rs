@@ -39,6 +39,27 @@ pub enum Command {
         /// Сколько секунд играть.
         seconds: u32,
     },
+    /// Обратиться к серверу Subsonic и напечатать ответ в JSON.
+    Subsonic {
+        /// Адрес сервера.
+        url: String,
+        /// Логин.
+        user: String,
+        /// Пароль.
+        password: String,
+        /// Что сделать: library, search, playlists, star, queue, cover, stream.
+        action: String,
+        /// Поисковый запрос.
+        query: Option<String>,
+        /// Имя плейлиста.
+        name: Option<String>,
+        /// Треки плейлиста через запятую.
+        add: Option<String>,
+        /// Идентификатор трека или альбома.
+        id: Option<String>,
+        /// Треки очереди через запятую.
+        set: Option<String>,
+    },
 }
 
 /// Текст справки.
@@ -52,6 +73,13 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria --scan <ПАПКА>...     индекс библиотеки по папкам в JSON
     satoria --play <ФАЙЛ>        проиграть файл без окна и отчитаться в JSON
     satoria --seconds <N>        сколько секунд играть в режиме --play (по умолчанию 3)
+    satoria --subsonic <АДРЕС> --user <ЛОГИН> --password <ПАРОЛЬ> --action <ЧТО>
+                                 обратиться к серверу Subsonic и отчитаться в JSON
+    satoria --query <ТЕКСТ>      поисковый запрос для --action search
+    satoria --name <ИМЯ>         имя плейлиста для --action playlists
+    satoria --add <ID,ID>        треки плейлиста через запятую
+    satoria --id <ID>            трек или альбом для --action star, cover, stream
+    satoria --set <ID,ID>        очередь сервера через запятую
     satoria --version             версия
     satoria --help                эта справка
     ";
@@ -62,6 +90,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut file: Option<PathBuf> = None;
     let mut play: Option<(PathBuf, u32)> = None;
     let mut seconds: Option<u32> = None;
+    let mut subsonic: Option<SubsonicArgs> = None;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--version" | "-V" => return Ok(Command::Version),
@@ -106,6 +135,69 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 }
                 seconds = Some(parsed);
             }
+            "--subsonic" => {
+                let value = iter.next().ok_or("--subsonic требует адрес сервера")?;
+                subsonic = Some(SubsonicArgs {
+                    url: value.clone(),
+                    ..SubsonicArgs::default()
+                });
+            }
+            "--user" => {
+                let value = iter.next().ok_or("--user требует логин")?;
+                subsonic = Some(SubsonicArgs {
+                    user: value.clone(),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--password" => {
+                let value = iter.next().ok_or("--password требует пароль")?;
+                subsonic = Some(SubsonicArgs {
+                    password: value.clone(),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--action" => {
+                let value = iter.next().ok_or("--action требует действие")?;
+                subsonic = Some(SubsonicArgs {
+                    action: value.clone(),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--query" => {
+                let value = iter.next().ok_or("--query требует текст")?;
+                subsonic = Some(SubsonicArgs {
+                    query: Some(value.clone()),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--name" => {
+                let value = iter.next().ok_or("--name требует имя")?;
+                subsonic = Some(SubsonicArgs {
+                    name: Some(value.clone()),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--add" => {
+                let value = iter.next().ok_or("--add требует список треков")?;
+                subsonic = Some(SubsonicArgs {
+                    add: Some(value.clone()),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--id" => {
+                let value = iter.next().ok_or("--id требует идентификатор")?;
+                subsonic = Some(SubsonicArgs {
+                    id: Some(value.clone()),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
+            "--set" => {
+                let value = iter.next().ok_or("--set требует список треков")?;
+                subsonic = Some(SubsonicArgs {
+                    set: Some(value.clone()),
+                    ..subsonic.take().unwrap_or_default()
+                });
+            }
             other if other.starts_with('-') => {
                 return Err(format!("неизвестный аргумент: {other}"));
             }
@@ -123,7 +215,46 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             seconds: seconds.unwrap_or(default),
         });
     }
+    if let Some(args) = subsonic {
+        if args.url.is_empty() {
+            return Err("--subsonic требует адрес сервера".to_string());
+        }
+        if args.user.is_empty() {
+            return Err("--subsonic требует логин: --user".to_string());
+        }
+        if args.password.is_empty() {
+            return Err("--subsonic требует пароль: --password".to_string());
+        }
+        if args.action.is_empty() {
+            return Err("--subsonic требует действие: --action".to_string());
+        }
+        return Ok(Command::Subsonic {
+            url: args.url,
+            user: args.user,
+            password: args.password,
+            action: args.action,
+            query: args.query,
+            name: args.name,
+            add: args.add,
+            id: args.id,
+            set: args.set,
+        });
+    }
     Ok(Command::Run { file })
+}
+
+/// Аргументы режима `--subsonic`, собираемые по мере разбора командной строки.
+#[derive(Default)]
+struct SubsonicArgs {
+    url: String,
+    user: String,
+    password: String,
+    action: String,
+    query: Option<String>,
+    name: Option<String>,
+    add: Option<String>,
+    id: Option<String>,
+    set: Option<String>,
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ mod render;
 mod settings;
 mod source;
 mod state;
+mod subsonic;
 mod theme;
 mod viz;
 
@@ -49,7 +50,52 @@ fn main() -> ExitCode {
         cli::Command::Palette { path } => palette(&path),
         cli::Command::Scan { paths } => scan(&paths),
         cli::Command::Play { path, seconds } => play(&path, seconds),
+        cli::Command::Subsonic {
+            url,
+            user,
+            password,
+            action,
+            query,
+            name,
+            add,
+            id,
+            set,
+        } => subsonic(
+            &url,
+            &user,
+            &password,
+            &action,
+            query.as_deref(),
+            name.as_deref(),
+            add.as_deref(),
+            id.as_deref(),
+            set.as_deref(),
+        ),
         cli::Command::Run { file } => run(file),
+    }
+}
+
+/// Обратиться к серверу Subsonic и напечатать ответ в JSON.
+fn subsonic(
+    url: &str,
+    user: &str,
+    password: &str,
+    action: &str,
+    query: Option<&str>,
+    name: Option<&str>,
+    add: Option<&str>,
+    id: Option<&str>,
+    set: Option<&str>,
+) -> ExitCode {
+    match subsonic::run(url, user, password, action, query, name, add, id, set) {
+        Ok(value) => {
+            println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("satoria: {error}");
+            ExitCode::from(2)
+        }
     }
 }
 
