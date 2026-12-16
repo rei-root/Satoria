@@ -1,0 +1,51 @@
+# Слой integration задачи 019-satoria-subsonic.
+- id: T019_int_library
+  layer: integration
+  covers: [R1, R2, AC1]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_library_lists_artists_and_albums
+- id: T019_int_search
+  layer: integration
+  covers: [R2, AC2]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_search_finds_track_by_title
+- id: T019_int_album
+  layer: integration
+  covers: [R2, AC1]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_album_lists_its_tracks
+- id: T019_int_playlist_created
+  layer: integration
+  covers: [R12, AC4]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_playlist_is_created_and_read_back
+- id: T019_int_playlist_edited
+  layer: integration
+  covers: [R12, AC4]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_playlist_is_renamed_and_deleted
+- id: T019_int_annotations
+  layer: integration
+  covers: [R11, AC5]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_star_and_scrobble_reach_the_server
+- id: T019_int_queue
+  layer: integration
+  covers: [R13, AC6]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_queue_is_saved_on_the_server
+- id: T019_int_media
+  layer: integration
+  covers: [R8, AC1]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_cover_and_stream_come_from_the_server
+- id: T019_int_wrong_password
+  layer: integration
+  covers: [R14, AC10]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_wrong_password_gives_a_clear_message_and_no_retry
+- id: T019_int_unreachable
+  layer: integration
+  covers: [R14, AC9]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_unreachable_server_gives_a_clear_message

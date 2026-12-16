@@ -148,6 +148,27 @@ assert playlists[0]["name"] == "Оракул", playlists
 assert playlists[0]["songCount"] == 2, playlists
 print("плейлистов:", len(playlists))
 '
+PLAYLIST_ID="$(subsonic playlists | python3 -c '
+import json
+import sys
+
+print(json.load(sys.stdin)["playlists"][0]["id"])
+')"
+subsonic playlist-rename --id "$PLAYLIST_ID" --name "Переименованный" | python3 -c '
+import json
+import sys
+
+playlists = json.load(sys.stdin)["playlists"]
+assert playlists[0]["name"] == "Переименованный", playlists
+print("плейлист переименован:", playlists[0]["name"])
+'
+subsonic playlist-delete --id "$PLAYLIST_ID" | python3 -c '
+import json
+import sys
+
+assert json.load(sys.stdin)["playlists"] == []
+print("плейлист удалён")
+'
 
 step "7/9 отметки уходят на сервер"
 subsonic star --id tr-1 >/dev/null

@@ -1,0 +1,107 @@
+# Изучение возможностей — задача 019-satoria-subsonic, фаза «код».
+# Записывается командой `orch research 019-satoria-subsonic --records-file`.
+- id: SRC-019-06
+  phase: код
+  kind: api
+  title: "Subsonic API 1.16.1 — состав методов клиента"
+  url: "https://www.subsonic.org/pages/api.jsp"
+  version: "1.16.1"
+  currency_evidence: "Таблица методов страницы прочитана 2026-12-14; набор вызовов сверен с живым сервером music.satoo.su 2026-12-14 (ping, getArtists, getArtist, getAlbum, search3, getCoverArt, stream, download, плейлисты, star, scrobble, очередь)"
+  topics:
+    - "Обязательные параметры u, v, c и вход по токену t = md5(пароль + salt)"
+    - "Обзор по тегам: getArtists, getArtist, getAlbum"
+    - "Поиск: search3"
+    - "Медиа: stream, download, getCoverArt"
+    - "Плейлисты: getPlaylists, createPlaylist, updatePlaylist, deletePlaylist"
+    - "Отметки: star, unstar, scrobble, getStarred2"
+    - "Очередь: getPlayQueue, savePlayQueue"
+  findings: >
+    Все методы принимают u, v, c и либо p, либо t и s. С версии 1.13.0
+    рекомендуется токен: t = md5(пароль + salt), salt не короче шести
+    символов; ответ в JSON запрашивается параметром f=json. Ошибка приходит
+    элементом error с кодом (0, 10, 20, 30, 40, 41, 50, 60, 70) и
+    status=failed; часть ответов — с HTTP-статусом без тела (400, 404,
+    405, 410, 429, 500, 501), поэтому статус проверяется до разбора тела.
+    Взято: вход по токену с солью на каждый запрос, ошибки 40 и 44 —
+    понятное сообщение без повторов (владелец, критерий приёмки 10).
+    Избегано: p (пароль открытым текстом) и enc: — документация оставляет
+    их только для тестирования.
+- id: SRC-019-07
+  phase: код
+  kind: api
+  title: "Navidrome — что сервер отдаёт и как настроен игрок"
+  url: "https://www.navidrome.org/docs/developers/subsonic-api/"
+  version: "0.64.0"
+  currency_evidence: "Страница изменена 2026-12-03; живой сервер music.satoo.su отвечал version=1.16.1, type=navidrome, serverVersion=0.64.0, openSubsonic=true 2026-12-14"
+  topics:
+    - "Аутентификация: u + t + s, u + p, apiKey, обратный прокси"
+    - "Игрок определяется по имени пользователя, параметру c и User-Agent"
+    - "Обзор: getIndexes и getMusicDirectory имитируют дерево"
+    - "Поле path у трека имитируется"
+    - "Обложки: значение coverArt передаётся в getCoverArt как есть"
+    - "Поиск: search3 с пустым query отдаёт всю библиотеку постранично"
+    - "Поток: без format и maxBitRate сервер отдаёт оригинал"
+    - "Прослушивание: stream и download не считаются прослушиванием — нужен scrobble"
+  findings: >
+    Все эндпоинты требуют v и c; вход — по u+t+s. Игрок определяется по
+    имени пользователя, параметру c и заголовку User-Agent: имя клиента и
+    операционная система должны быть постоянными, иначе настройки игрока
+    на сервере сбрасываются. После пяти неудачных входов за 20 секунд сервер
+    отклоняет даже верные данные; автоматически повторять после ошибок 40 и
+    44 нельзя. Обзор — только по тегам: getIndexes и getMusicDirectory
+    имитируют дерево, рекомендуются getArtists, getArtist и getAlbum. Поле
+    path у трека имитируется (Исполнитель/Альбом/файл), реальный путь
+    отдаётся только при включённой настройке игрока. Обложки: значение
+    coverArt передаётся в getCoverArt как есть и может содержать хеш.
+    Поиск: search3 с пустым query отдаёт всю библиотеку постранично;
+    запрос из одной буквы или цифры результатов не даёт; в JSON пустые поля
+    опускаются. Поток: без format и maxBitRate сервер отдаёт оригинал.
+    Прослушивание: stream и download не считаются прослушиванием — нужен
+    scrobble (submission=true). Взято: постоянные c = "Satoria" и
+    User-Agent, обзор по тегам, scrobble отдельно от потока, путь трека
+    берётся из поля path сервера (владелец, вопрос 10).
+- id: SRC-019-08
+  phase: код
+  kind: api
+  title: "Системная OpenSSL 3.6.5 — TLS без новой зависимости Cargo"
+  url: "https://docs.openssl.org/3.6/man3/SSL_CTX_new/"
+  version: "3.6.5"
+  currency_evidence: "openssl version на машине: OpenSSL 3.6.5 29 Sep 2026; libssl.so.3 и libcrypto.so.3 в /usr/lib/x86_64-linux-gnu; чтения страницы man3 и заголовков /usr/include/openssl/ssl.h 2026-12-16"
+  topics:
+    - "SSL_CTX_new, TLS_client_method, SSL_CTX_set_default_verify_paths"
+    - "SSL_set1_host — сверка имени хоста с сертификатом"
+    - "SSL_connect, SSL_read, SSL_write, SSL_get_error"
+    - "линковка по точному имени файла: -l:libssl.so.3"
+  findings: >
+    Список зависимостей Cargo зафиксирован оракулами прошлых задач
+    (13 скриптов проверяют, что он не изменился), поэтому HTTP-клиент и TLS
+    нельзя взять крейтом — ни ureq, ни reqwest. Вариант: системная
+    OpenSSL через FFI. SSL_CTX_new с TLS_client_method создаёт контекст
+    клиента; SSL_CTX_set_default_verify_paths подключает системные корни,
+    SSL_CTX_set_verify с SSL_VERIFY_PEER требует сертификат; SSL_set1_host
+    сверяет имя хоста с сертификатом, SSL_ctrl с командой
+    SSL_CTRL_SET_TLSEXT_HOSTNAME (55) передаёт SNI. SSL_connect выполняет
+    рукопожатие, SSL_read и SSL_write — обмен данными; SSL_get_error
+    отличает повторное ожидание (WANT_READ, WANT_WRITE) от ошибки.
+    Линковка: -l:libssl.so.3 по точному имени файла — пакет с симлинком
+    libssl.so (openssl-devel) не нужен, достаточно runtime-библиотеки.
+    Проверено на машине: рукопожатие с проверкой сертификата проходит,
+    verify result = 0, ответ сервера читается целиком.
+- id: SRC-019-09
+  phase: код
+  kind: api
+  title: "Rust std — TcpStream, Write, Read"
+  url: "https://doc.rust-lang.org/std/net/struct.TcpStream.html"
+  version: "1.99.1"
+  currency_evidence: "Страница std прочитана 2026-12-16; rustc --version: 1.99.1 (58cf8f9c3 2026-10-13)"
+  topics:
+    - "TcpStream::connect, set_read_timeout"
+    - "Read и Write поверх одного и того же сокета"
+  findings: >
+    TcpStream::connect((host, port)) открывает соединение; тот же сокет
+    служит и для чтения, и для записи, поэтому слой TLS оборачивает
+    его, а не создаёт второй. set_read_timeout ограничивает ожидание, чтобы
+    сервер, который не отвечает, не держал плеер намертво. Взято: обмен
+    по одному сокету, чтение до конца ответа (сервер отвечает Connection:
+    close). Избегано: пул соединений и keep-alive — плеер обращается к
+    серверу редко, а лишние состояния соединения усложняют код.

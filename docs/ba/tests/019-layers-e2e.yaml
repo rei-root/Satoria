@@ -1,0 +1,6 @@
+# Слой e2e задачи 019-satoria-subsonic.
+- id: T019_e2e_oracle
+  layer: e2e
+  covers: [R1, R2, R5, R8, R11, R12, R13, R14, R15, AC1, AC2, AC4, AC5, AC6, AC10]
+  file: tests/e2e/test_subsonic_oracle.py
+  fn: test_subsonic_oracle_is_green

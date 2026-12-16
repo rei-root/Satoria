@@ -76,7 +76,7 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria --subsonic <АДРЕС> --user <ЛОГИН> --password <ПАРОЛЬ> --action <ЧТО>
                                  обратиться к серверу Subsonic и отчитаться в JSON
     satoria --query <ТЕКСТ>      поисковый запрос для --action search
-    satoria --name <ИМЯ>         имя плейлиста для --action playlists
+    satoria --name <ИМЯ>         имя плейлиста для --action playlists, playlist-rename
     satoria --add <ID,ID>        треки плейлиста через запятую
     satoria --id <ID>            трек или альбом для --action star, cover, stream
     satoria --set <ID,ID>        очередь сервера через запятую

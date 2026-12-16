@@ -401,9 +401,8 @@ impl Client {
     /// Новый клиент по адресу, логину и паролю.
     pub fn new(url: &str, user: &str, password: &str) -> Result<Self> {
         let address = Address::parse(url)?;
-        if !address.tls {
-            // Соединение без шифрования помечаем: пароль уходит открытым.
-            eprintln!("satoria: соединение без шифрования — пароль передаётся открытым текстом");
+        if let Some(warning) = unencrypted_warning(url) {
+            eprintln!("satoria: {warning}");
         }
         Ok(Self {
             address,
@@ -581,9 +580,21 @@ fn split_ids(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Предупреждение о соединении без шифрования: пароль уходит открытым текстом.
+fn unencrypted_warning(url: &str) -> Option<String> {
+    match Address::parse(url) {
+        Ok(address) if !address.tls => {
+            Some("соединение без шифрования — пароль передаётся открытым текстом".to_string())
+        }
+        Ok(_) => None,
+        Err(_) => None,
+    }
+}
+
 /// Выполнить действие клиента и вернуть результат в JSON.
 ///
-/// Действия: `library`, `search`, `playlists`, `star`, `queue`, `cover`, `stream`.
+/// Действия: `library`, `search`, `album`, `playlists`, `playlist-rename`,
+/// `playlist-delete`, `star`, `queue`, `cover`, `stream`.
 pub fn run(
     url: &str,
     user: &str,
@@ -650,6 +661,19 @@ pub fn run(
                 let joined = songs.join(",");
                 client.call("createPlaylist", &[("name", title), ("songId", &joined)])?;
             }
+            let answer = client.call("getPlaylists", &[])?;
+            Ok(json!({ "playlists": playlist_summaries(&answer) }))
+        }
+        "playlist-rename" => {
+            let playlist = id.ok_or("переименованию нужен плейлист: --id")?;
+            let title = name.ok_or("переименованию нужно имя: --name")?;
+            client.call("updatePlaylist", &[("playlistId", playlist), ("name", title)])?;
+            let answer = client.call("getPlaylists", &[])?;
+            Ok(json!({ "playlists": playlist_summaries(&answer) }))
+        }
+        "playlist-delete" => {
+            let playlist = id.ok_or("удалению нужен плейлист: --id")?;
+            client.call("deletePlaylist", &[("id", playlist)])?;
             let answer = client.call("getPlaylists", &[])?;
             Ok(json!({ "playlists": playlist_summaries(&answer) }))
         }
@@ -771,5 +795,14 @@ mod tests {
     fn ids_are_split_by_comma() {
         assert_eq!(split_ids("tr-1, tr-2"), vec!["tr-1", "tr-2"]);
         assert!(split_ids("").is_empty());
+    }
+
+    #[test]
+    fn plain_http_warns_about_open_password() {
+        assert_eq!(
+            unencrypted_warning("http://music.example.org"),
+            Some("соединение без шифрования — пароль передаётся открытым текстом".to_string())
+        );
+        assert_eq!(unencrypted_warning("https://music.example.org"), None);
     }
 }
