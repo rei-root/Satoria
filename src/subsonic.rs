@@ -1179,6 +1179,21 @@ fn unencrypted_warning(url: &str) -> Option<String> {
     }
 }
 
+/// Добавить папку в локальную библиотеку: она становится обычной папкой.
+///
+/// Требование R9: после выгрузки в выбранную папку она сразу добавляется
+/// в локальную библиотеку.
+fn add_to_local_library(folder: &Path) -> bool {
+    let Some(index) = crate::library::data_path() else {
+        return false;
+    };
+    let mut library = crate::library::load(&index);
+    if library.add_folder(folder).is_err() {
+        return false;
+    }
+    crate::library::save(&library, &index).is_ok()
+}
+
 /// Лимит офлайн-кэша: по умолчанию 2 ГиБ, переопределяется переменной.
 pub fn cache_limit() -> u64 {
     std::env::var("SATORIA_CACHE_LIMIT_BYTES")
@@ -1338,23 +1353,27 @@ pub fn run(
             }))
         }
         "export" => {
-            // R9, R10: трек выгружается в папку раскладкой как на сервере.
+            // R9, R10: трек выгружается в папку раскладкой как на сервере,
+            // и папка сразу становится обычной папкой локальной библиотеки.
             let track = id.ok_or("выгрузке в папку нужен трек: --id")?;
             let folder = set.ok_or("выгрузке в папку нужна папка: --set")?;
             let info = client.track(track)?;
             let (bytes, _) = client.download(track)?;
             let layout = relative_layout(&info.path, &info.suffix)?;
-            let target = PathBuf::from(folder).join(&layout);
+            let folder_path = PathBuf::from(folder);
+            let target = folder_path.join(&layout);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| format!("папка выгрузки не создана: {error}"))?;
             }
             std::fs::write(&target, &bytes)
                 .map_err(|error| format!("файл в папку не записан: {error}"))?;
+            let added = add_to_local_library(&folder_path);
             Ok(json!({
                 "id": track,
                 "path": target.to_string_lossy(),
                 "bytes": bytes.len(),
+                "library_added": added,
             }))
         }
         "queue" => {

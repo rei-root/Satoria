@@ -230,15 +230,20 @@ def test_cache_drops_oldest_beyond_limit(binary, project_root, tmp_path, monkeyp
         assert data["removed"] == ["tr-1"], data
 
 
-def test_export_writes_server_layout(binary, project_root, tmp_path):
-    """Выгрузка в папку повторяет путь сервера (R9, R10, AC7)."""
+def test_export_writes_server_layout(binary, project_root, tmp_path, monkeypatch):
+    """Выгрузка в папку повторяет путь сервера, папка входит в библиотеку (R9, R10, AC7)."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    export_dir = tmp_path / "exported"
     with mock_server(project_root) as url:
-        result = client(binary, url, "export", "--id", "tr-1", "--set", str(tmp_path))
+        result = client(binary, url, "export", "--id", "tr-1", "--set", str(export_dir))
         assert result.returncode == 0, result.stderr
         data = json.loads(result.stdout)
         assert data["bytes"] > 0, data
-    exported = tmp_path / "Neon" / "City Lights" / "Chrome Rain.mp3"
+        assert data["library_added"] is True, data
+    exported = export_dir / "Neon" / "City Lights" / "Chrome Rain.mp3"
     assert exported.is_file(), exported
+    index = json.loads((tmp_path / "data" / "satoria" / "library.json").read_text(encoding="utf-8"))
+    assert index["folders"] == [str(export_dir)], index
 
 
 def test_server_track_is_cached_and_decodable(binary, project_root, tmp_path, monkeypatch):

@@ -275,20 +275,33 @@ test -f "$CACHE_ROOT/tr-1/Neon/City Lights/Chrome Rain.mp3" || {
 }
 
 EXPORT_DIR="$(mktemp -d)"
-subsonic export --id tr-1 --set "$EXPORT_DIR" | python3 -c '
+EXPORT_DATA="$(mktemp -d)"
+XDG_DATA_HOME="$EXPORT_DATA" subsonic export --id tr-1 --set "$EXPORT_DIR" | python3 -c '
 import json
 import sys
 
 data = json.load(sys.stdin)
 assert data["bytes"] > 0, data
 assert data["path"].endswith("Neon/City Lights/Chrome Rain.mp3"), data
+assert data["library_added"] is True, data
 print("выгружено:", data["path"])
 '
 test -f "$EXPORT_DIR/Neon/City Lights/Chrome Rain.mp3" || {
   echo "файл выгрузки лёг не по пути сервера" >&2
   exit 1
 }
-rm -rf "$EXPORT_DIR"
+python3 - "$EXPORT_DATA" "$EXPORT_DIR" <<'PY'
+import json
+import pathlib
+import sys
+
+data_dir = pathlib.Path(sys.argv[1])
+export_dir = pathlib.Path(sys.argv[2])
+index = json.loads((data_dir / "satoria" / "library.json").read_text(encoding="utf-8"))
+assert index["folders"] == [str(export_dir)], index
+print("папка выгрузки добавлена в локальную библиотеку")
+PY
+rm -rf "$EXPORT_DIR" "$EXPORT_DATA"
 
 step "11/13 сервер не получает изменений файлов и тегов"
 python3 - <<'PY'
