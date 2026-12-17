@@ -203,6 +203,15 @@ assert data["bytes"] > 0, data
 assert data["content_type"].startswith("image/"), data
 print("обложка:", data["bytes"], "байт")
 '
+subsonic track --id tr-1 | python3 -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+assert data["title"] == "Chrome Rain", data
+assert data["path"] == "Neon/City Lights/Chrome Rain.mp3", data
+print("трек:", data["title"], "| путь на сервере:", data["path"])
+'
 subsonic stream --id tr-1 | python3 -c '
 import json
 import sys
@@ -211,6 +220,21 @@ data = json.load(sys.stdin)
 assert data["bytes"] > 0, data
 assert data["content_type"].startswith("audio/"), data
 print("поток:", data["bytes"], "байт")
+'
+subsonic download --id tr-1 | python3 -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+assert data["bytes"] > 0, data
+print("выгрузка оригинала:", data["bytes"], "байт")
+'
+subsonic scrobble --id tr-1 | python3 -c '
+import json
+import sys
+
+assert json.load(sys.stdin)["id"] == "tr-1"
+print("прослушивание отмечено")
 '
 
 set +e

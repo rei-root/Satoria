@@ -477,6 +477,81 @@ impl Client {
         }
         request(&self.address, &format!("/rest/{method}.view"), &query)
     }
+
+    /// Трек сервера: идентификатор, название, путь и формат.
+    pub fn track(&self, id: &str) -> Result<TrackInfo> {
+        let answer = self.call("getSong", &[("id", id)])?;
+        let song = answer.get("song").ok_or("сервер не вернул трек".to_string())?;
+        Ok(TrackInfo {
+            id: song.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+            title: song.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+            artist: song.get("artist").and_then(Value::as_str).unwrap_or_default().to_string(),
+            album: song.get("album").and_then(Value::as_str).unwrap_or_default().to_string(),
+            path: song.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
+            suffix: song.get("suffix").and_then(Value::as_str).unwrap_or_default().to_string(),
+        })
+    }
+
+    /// Скачать трек в исходном виде: сервер отдаёт файл без пережатия.
+    pub fn download(&self, id: &str) -> Result<(Vec<u8>, String)> {
+        let response = self.call_binary("download", &[("id", id)])?;
+        Ok((response.body, response.content_type))
+    }
+
+    /// Поток трека. Формат, который плеер не умеет декодировать, запрашиваем в mp3.
+    pub fn stream(&self, id: &str, suffix: &str) -> Result<(Vec<u8>, String)> {
+        let mut extra: Vec<(&str, &str)> = vec![("id", id)];
+        if !decodable(suffix) {
+            extra.push(("format", "mp3"));
+        }
+        let response = self.call_binary("stream", &extra)?;
+        Ok((response.body, response.content_type))
+    }
+
+    /// Отметить прослушивание трека.
+    pub fn scrobble(&self, id: &str, time_ms: u64) -> Result<()> {
+        self.call(
+            "scrobble",
+            &[("id", id), ("time", &time_ms.to_string()), ("submission", "true")],
+        )?;
+        Ok(())
+    }
+
+    /// Сохранить очередь на сервере.
+    pub fn save_queue(&self, ids: &[String]) -> Result<()> {
+        let joined = ids.join(",");
+        self.call("savePlayQueue", &[("id", &joined)])?;
+        Ok(())
+    }
+}
+
+/// Умеет ли плеер декодировать формат: список как у symphonia в проекте.
+///
+/// Декодер собран с mp3, flac, ogg (vorbis), isomp4, aac, wav и pcm.
+/// Opus в сборку не входит, хотя расширение .opus числится аудио, — файлы
+/// с ним не читаются, и такой трек надо просить у сервера в mp3.
+fn decodable(suffix: &str) -> bool {
+    matches!(
+        suffix.to_ascii_lowercase().as_str(),
+        "mp3" | "flac" | "ogg" | "m4a" | "mp4" | "aac" | "wav" | "pcm"
+    )
+}
+
+/// Трек сервера: то, что нужно для показа и раскладки файлов.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackInfo {
+    /// Идентификатор трека на сервере.
+    pub id: String,
+    /// Название трека.
+    pub title: String,
+    /// Исполнитель.
+    pub artist: String,
+    /// Альбом.
+    pub album: String,
+    /// Путь на сервере — по нему раскладываются файлы (R10).
+    pub path: String,
+    /// Формат файла на сервере.
+    pub suffix: String,
 }
 
 /// Разобрать ответ с массивом: `artists.index[].artist`.
@@ -594,7 +669,8 @@ fn unencrypted_warning(url: &str) -> Option<String> {
 /// Выполнить действие клиента и вернуть результат в JSON.
 ///
 /// Действия: `library`, `search`, `album`, `playlists`, `playlist-rename`,
-/// `playlist-delete`, `star`, `queue`, `cover`, `stream`.
+/// `playlist-delete`, `star`, `scrobble`, `queue`, `cover`, `stream`,
+/// `download`, `track`.
 pub fn run(
     url: &str,
     user: &str,
@@ -682,9 +758,36 @@ pub fn run(
             client.call("star", &[("id", track)])?;
             Ok(json!({ "id": track }))
         }
+        "scrobble" => {
+            let track = id.ok_or("отметке прослушивания нужен трек: --id")?;
+            client.scrobble(track, 0)?;
+            Ok(json!({ "id": track }))
+        }
+        "track" => {
+            let track = id.ok_or("треку нужен id: --id")?;
+            let info = client.track(track)?;
+            Ok(json!({
+                "id": info.id,
+                "title": info.title,
+                "artist": info.artist,
+                "album": info.album,
+                "path": info.path,
+                "suffix": info.suffix,
+            }))
+        }
+        "download" => {
+            let track = id.ok_or("выгрузке нужен трек: --id")?;
+            let (bytes, content_type) = client.download(track)?;
+            Ok(json!({
+                "id": track,
+                "bytes": bytes.len(),
+                "content_type": content_type,
+            }))
+        }
         "queue" => {
             if let Some(track) = set {
-                client.call("savePlayQueue", &[("id", track)])?;
+                let ids = split_ids(track);
+                client.save_queue(&ids)?;
             }
             let answer = client.call("getPlayQueue", &[])?;
             let ids: Vec<String> = answer
@@ -727,10 +830,11 @@ pub fn run(
         }
         "stream" => {
             let target = id.ok_or("потоку нужен трек: --id")?;
-            let response = client.call_binary("stream", &[("id", target)])?;
+            let info = client.track(target)?;
+            let (bytes, content_type) = client.stream(target, &info.suffix)?;
             Ok(json!({
-                "bytes": response.body.len(),
-                "content_type": response.content_type,
+                "bytes": bytes.len(),
+                "content_type": content_type,
             }))
         }
         other => Err(format!("неизвестное действие: {other}")),
@@ -804,5 +908,15 @@ mod tests {
             Some("соединение без шифрования — пароль передаётся открытым текстом".to_string())
         );
         assert_eq!(unencrypted_warning("https://music.example.org"), None);
+    }
+
+    #[test]
+    fn unsupported_format_is_asked_as_mp3() {
+        // R18: формат, который плеер не декодирует, запрашивается в mp3.
+        assert!(decodable("mp3"));
+        assert!(decodable("flac"));
+        assert!(decodable("m4a"));
+        assert!(!decodable("opus"));
+        assert!(!decodable("wma"));
     }
 }

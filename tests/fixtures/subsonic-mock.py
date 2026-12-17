@@ -203,6 +203,13 @@ class Handler(BaseHTTPRequestHandler):
             songs = [s for s in SONGS if s["albumId"] == album_id]
             self._send(_ok({"album": {**album, "song": songs}}))
             return
+        if method == "getSong":
+            song = next((s for s in SONGS if s["id"] == params.get("id", "")), None)
+            if song is None:
+                self._send(_error(70, "Song not found."))
+                return
+            self._send(_ok({"song": song}))
+            return
         if method == "search3":
             query = params.get("query", "").lower()
             songs = [s for s in SONGS if query in s["title"].lower() or query in s["album"].lower()]
