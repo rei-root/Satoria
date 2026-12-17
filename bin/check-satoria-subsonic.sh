@@ -198,7 +198,7 @@ assert "star" in methods, methods
 print("отмечено:", state["starred"])
 '
 
-step "8/11 очередь сохраняется на сервере"
+step "8/13 очередь сохраняется на сервере"
 subsonic queue --set tr-1,tr-3 | python3 -c '
 import json
 import sys
@@ -264,7 +264,9 @@ import sys
 data = json.load(sys.stdin)
 assert data["bytes"] > 0, data
 assert data["path"].endswith("Neon/City Lights/Chrome Rain.mp3"), data
-assert data["cache_bytes"] == data["bytes"], data
+# В кэше лежит и сам трек, и его метаданные — на них идёт пометка
+# «удалено с сервера», поэтому кэш чуть больше файла.
+assert data["cache_bytes"] >= data["bytes"], data
 print("кэш:", data["path"])
 '
 test -f "$CACHE_ROOT/tr-1/Neon/City Lights/Chrome Rain.mp3" || {

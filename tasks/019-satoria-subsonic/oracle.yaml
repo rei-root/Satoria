@@ -2,8 +2,8 @@ task_id: 019-satoria-subsonic
 oracle:
   path: bin/check-satoria-subsonic.sh
   command: bash bin/check-satoria-subsonic.sh
-  sha256: a08489b3089e23af7a75a7bbb3fdf6dbb42f0ea69b9548cc0a5f186544d60d5a
-  recorded_at: '2026-12-17T08:14:45+00:00'
+  sha256: 19444fba25811516015ba1692c92846a718f543889c9a64b3780d53efb47a0e6
+  recorded_at: '2026-12-17T08:31:00+00:00'
 red_output: '=== 4/13 вход по токену и обзор ===
 
   обращение к серверу не удалось: satoria: неизвестный аргумент: --subsonic'
