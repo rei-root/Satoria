@@ -26,26 +26,71 @@
   fn: test_playlist_is_renamed_and_deleted
 - id: T019_int_annotations
   layer: integration
-  covers: [R11, AC5]
+  covers: [R2, AC5]
   file: tests/integration/test_subsonic_client.py
   fn: test_star_and_scrobble_reach_the_server
 - id: T019_int_queue
   layer: integration
-  covers: [R13, AC6]
+  covers: [R2, AC6]
   file: tests/integration/test_subsonic_client.py
   fn: test_queue_is_saved_on_the_server
 - id: T019_int_media
   layer: integration
-  covers: [R8, AC1]
+  covers: [R2, R8, AC1]
   file: tests/integration/test_subsonic_client.py
   fn: test_cover_and_stream_come_from_the_server
 - id: T019_int_wrong_password
   layer: integration
-  covers: [R14, AC10]
+  covers: [R1, AC10]
   file: tests/integration/test_subsonic_client.py
   fn: test_wrong_password_gives_a_clear_message_and_no_retry
 - id: T019_int_unreachable
   layer: integration
-  covers: [R14, AC9]
+  covers: [R4, AC9]
   file: tests/integration/test_subsonic_client.py
   fn: test_unreachable_server_gives_a_clear_message
+- id: T019_int_all_libraries
+  layer: integration
+  covers: [R17]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_all_server_libraries_are_connected
+- id: T019_int_mp3_for_unsupported
+  layer: integration
+  covers: [R18]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_unsupported_format_is_requested_as_mp3
+- id: T019_int_download_original
+  layer: integration
+  covers: [R8]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_download_keeps_the_original_bytes
+- id: T019_int_cache_layout
+  layer: integration
+  covers: [R6, R10]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_cache_stores_track_under_server_layout
+- id: T019_int_cache_trims
+  layer: integration
+  covers: [R7, AC8]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_cache_drops_oldest_beyond_limit
+- id: T019_int_export_layout
+  layer: integration
+  covers: [R9, R10, AC7]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_export_writes_server_layout
+- id: T019_int_password_not_in_settings
+  layer: integration
+  covers: [R11, R14]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_password_is_not_written_to_settings
+- id: T019_int_catalog_20k
+  layer: integration
+  covers: [R13]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_library_of_twenty_thousand_tracks_is_loaded
+- id: T019_int_track_decodable
+  layer: integration
+  covers: [R4, AC3]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_server_track_is_cached_and_decodable

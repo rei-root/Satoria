@@ -1092,6 +1092,14 @@ pub fn run(
                 "music_folders": client.music_folders()?,
             }))
         }
+        "catalog" => {
+            // R13: вся библиотека сервера целиком — как её видит плеер.
+            let library = ServerLibrary::load(&client)?;
+            Ok(json!({
+                "albums": library.albums.len(),
+                "tracks": library.track_count(),
+            }))
+        }
         "search" => {
             let text = query.ok_or("поиску нужен запрос: --query")?;
             let answer = client.call("search3", &[("query", text)])?;

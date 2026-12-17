@@ -21,7 +21,7 @@
   fn: test_query_values_are_escaped
 - id: T019_unit_ids_split
   layer: unit
-  covers: [R4, R6]
+  covers: [R2]
   file: tests/unit/test_subsonic_protocol.py
   fn: test_ids_are_split_by_comma
 - id: T019_unit_unencrypted_warning
@@ -29,3 +29,43 @@
   covers: [R15]
   file: tests/unit/test_subsonic_protocol.py
   fn: test_plain_http_warns_that_password_is_sent_open
+- id: T019_unit_mp3_for_unsupported
+  layer: unit
+  covers: [R18]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_unsupported_format_is_asked_as_mp3
+- id: T019_unit_layout_keeps_server_folders
+  layer: unit
+  covers: [R10]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_layout_keeps_server_folders
+- id: T019_unit_layout_refuses_to_leave
+  layer: unit
+  covers: [R9]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_layout_refuses_to_leave_the_folder
+- id: T019_unit_password_not_in_settings
+  layer: unit
+  covers: [R11]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_password_never_goes_into_settings
+- id: T019_unit_settings_keep_server
+  layer: unit
+  covers: [R11]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_settings_keep_server_address_and_login
+- id: T019_unit_cache_limit_default
+  layer: unit
+  covers: [R7]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_cache_limit_has_a_default_and_can_be_overridden
+- id: T019_unit_music_mode_switch
+  layer: unit
+  covers: [R3]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_music_mode_offers_local_and_server
+- id: T019_unit_music_mode_restored
+  layer: unit
+  covers: [R3]
+  file: tests/unit/test_subsonic_protocol.py
+  fn: test_music_mode_is_restored_from_settings

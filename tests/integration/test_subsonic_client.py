@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,18 +20,24 @@ from pathlib import Path
 
 import pytest
 
+from conftest import json_output
+
 MOCK_USER = "test"
 MOCK_PASSWORD = "satori-mock-pass"
 
 
 @contextlib.contextmanager
-def mock_server(project_root: Path):
+def mock_server(project_root: Path, bulk_tracks: int = 0):
     """Поднять макет протокола и отдать его адрес."""
+    environment = dict(os.environ)
+    if bulk_tracks:
+        environment["MOCK_BULK_TRACKS"] = str(bulk_tracks)
     process = subprocess.Popen(
         [sys.executable, str(project_root / "tests" / "fixtures" / "subsonic-mock.py"), "--port", "0"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        env=environment,
     )
     port = int(process.stdout.readline().strip())
     try:
@@ -160,9 +167,128 @@ def test_wrong_password_gives_a_clear_message_and_no_retry(binary, project_root)
 
 
 def test_unreachable_server_gives_a_clear_message(binary, project_root):
-    """Сервер недоступен: понятное сообщение, без падения (R14, AC9)."""
+    """Сервер недоступен: понятное сообщение, без падения (R4, AC9)."""
     with mock_server(project_root) as url:
         pass
     result = client(binary, url, "library")
     assert result.returncode != 0, result.stdout
     assert "не отвечает" in result.stderr.lower(), result.stderr
+
+
+def test_all_server_libraries_are_connected(binary, project_root):
+    """Подключаются все библиотеки сервера, отдельного выбора нет (R17)."""
+    with mock_server(project_root) as url:
+        result = client(binary, url, "library")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["music_folders"] == ["Основная", "Винил"], data
+
+
+def test_unsupported_format_is_requested_as_mp3(binary, project_root):
+    """Формат, который плеер не декодирует, сервер отдаёт в mp3 (R18)."""
+    with mock_server(project_root) as url:
+        assert client(binary, url, "stream", "--id", "tr-6").returncode == 0
+        calls = [call for call in mock_state(url)["calls"] if call["method"] == "stream"]
+        assert calls, mock_state(url)
+        assert calls[-1]["params"].get("format") == "mp3", calls[-1]
+
+
+def test_download_keeps_the_original_bytes(binary, project_root):
+    """Выгрузка отдаёт оригинал, без пережатия (R8)."""
+    with mock_server(project_root) as url:
+        result = client(binary, url, "download", "--id", "tr-1")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["bytes"] > 0, data
+        assert data["content_type"].startswith("audio/"), data
+
+
+def test_cache_stores_track_under_server_layout(binary, project_root, tmp_path, monkeypatch):
+    """Трек в кэше лежит раскладкой сервера (R6, R10)."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with mock_server(project_root) as url:
+        result = client(binary, url, "cache", "--id", "tr-1")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["path"].endswith("Neon/City Lights/Chrome Rain.mp3"), data
+    stored = tmp_path / "satoria" / "cache" / "tr-1" / "Neon" / "City Lights" / "Chrome Rain.mp3"
+    assert stored.is_file(), stored
+
+
+def test_cache_drops_oldest_beyond_limit(binary, project_root, tmp_path, monkeypatch):
+    """За лимит кэша уходят самые старые файлы (R7, AC8)."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("SATORIA_CACHE_LIMIT_BYTES", "1")
+    with mock_server(project_root) as url:
+        first = client(binary, url, "cache", "--id", "tr-1")
+        assert first.returncode == 0, first.stderr
+        second = client(binary, url, "cache", "--id", "tr-2")
+        assert second.returncode == 0, second.stderr
+        data = json.loads(second.stdout)
+        assert data["removed"] == ["tr-1"], data
+
+
+def test_export_writes_server_layout(binary, project_root, tmp_path):
+    """Выгрузка в папку повторяет путь сервера (R9, R10, AC7)."""
+    with mock_server(project_root) as url:
+        result = client(binary, url, "export", "--id", "tr-1", "--set", str(tmp_path))
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["bytes"] > 0, data
+    exported = tmp_path / "Neon" / "City Lights" / "Chrome Rain.mp3"
+    assert exported.is_file(), exported
+
+
+def test_server_track_is_cached_and_decodable(binary, project_root, tmp_path, monkeypatch):
+    """Серверный трек скачивается в кэш и декодируется плеером (AC3, R4)."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with mock_server(project_root) as url:
+        result = client(binary, url, "cache", "--id", "tr-1")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+    path = Path(data["path"])
+    assert path.is_file(), path
+    info = json_output(binary, "--info", str(path))
+    assert info["duration_seconds"] > 0, info
+
+
+def test_library_of_twenty_thousand_tracks_is_loaded(binary, project_root):
+    """Библиотека сервера до 20 000 треков читается целиком (R13)."""
+    with mock_server(project_root, bulk_tracks=20_000) as url:
+        started = time.monotonic()
+        result = client(binary, url, "catalog")
+        elapsed = time.monotonic() - started
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["tracks"] == 20_005, data
+        assert elapsed < 120, f"библиотека читалась {elapsed:.1f} с"
+
+
+def test_password_is_not_written_to_settings(binary, project_root, tmp_path):
+    """Пароль сервера не попадает в файл настроек (R11, R14)."""
+    monkey_home = tmp_path
+    settings_dir = monkey_home / ".config" / "satoria"
+    settings_dir.mkdir(parents=True)
+    result = subprocess.run(
+        [
+            str(binary),
+            "--connect",
+            "https://music.example.org",
+            "--user",
+            "sato",
+            "--password",
+            "тайна",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "XDG_CONFIG_HOME": str(monkey_home / ".config")},
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["address"] == "https://music.example.org", data
+    settings_file = settings_dir / "settings.json"
+    assert settings_file.is_file(), settings_file
+    text = settings_file.read_text(encoding="utf-8")
+    assert "тайна" not in text, text
+    assert "password" not in text, text

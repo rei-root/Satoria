@@ -5,12 +5,16 @@
 #   1. релизная сборка;
 #   2. все тесты зелёные;
 #   3. вход по токену: сервер принимает u + t + s и отдаёт исполнителей;
-step "5/11 поиск на сервере находит трек по названию, исполнителю и альбому"
-step "6/11 плейлисты сервера: создать, прочитать, переименовать, удалить"
-step "7/11 отметки: «в избранное» и прослушивание уходят на сервер"
-step "8/11 очередь сохраняется на сервере и читается обратно"
+step "5/13 поиск на сервере находит трек по названию, исполнителю и альбому"
+step "6/13 плейлисты сервера: создать, прочитать, переименовать, удалить"
+step "7/13 отметки: «в избранное» и прослушивание уходят на сервер"
+step "8/13 очередь сохраняется на сервере и читается обратно"
 #   8. обложка и поток приходят с сервера;
-#   9. неверный пароль даёт понятное сообщение, без повторов.
+#   9. неверный пароль даёт понятное сообщение, без повторов;
+#  10. офлайн-кэш и выгрузка в папку раскладкой как на сервере;
+#  11. файлы и теги на сервере плеер не меняет;
+#  12. формат, который плеер не декодирует, сервер отдаёт в mp3;
+#  13. пароль сервера не попадает в файл настроек.
 #
 # Стенд: локальный макет протокола tests/fixtures/subsonic-mock.py.
 # Живой Navidrome с 2026-12-16 недоступен, поэтому проверка идёт по макету
@@ -103,16 +107,16 @@ with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/_state") as respons
 PY
 }
 
-step "1/11 релизная сборка"
+step "1/13 релизная сборка"
 cargo build --release --quiet
 
-step "2/11 тесты"
+step "2/13 тесты"
 cargo test --all-targets --quiet
 
-step "3/11 макет протокола"
+step "3/13 макет протокола"
 start_mock
 
-step "4/11 вход по токену и обзор"
+step "4/13 вход по токену и обзор"
 subsonic library | python3 -c '
 import json
 import sys
@@ -125,8 +129,17 @@ neon = next(a for a in artists if a["name"] == "Neon")
 assert [al["name"] for al in neon["albums"]] == ["City Lights", "Night Drive"], neon
 print("исполнителей:", len(artists), "альбомов у Neon:", len(neon["albums"]))
 '
+subsonic library | python3 -c '
+import json
+import sys
 
-step "5/11 поиск на сервере"
+data = json.load(sys.stdin)
+folders = data["music_folders"]
+assert folders == ["Основная", "Винил"], folders
+print("библиотек сервера:", len(folders))
+'
+
+step "5/13 поиск на сервере"
 subsonic search --query neon | python3 -c '
 import json
 import sys
@@ -138,7 +151,7 @@ assert data["artists"] == [], data["artists"]
 print("найдено треков:", len(songs))
 '
 
-step "6/11 плейлисты сервера"
+step "6/13 плейлисты сервера"
 subsonic playlists --name "Оракул" --add tr-1,tr-2 | python3 -c '
 import json
 import sys
@@ -172,7 +185,7 @@ assert json.load(sys.stdin)["playlists"] == []
 print("плейлист удалён")
 '
 
-step "7/11 отметки уходят на сервер"
+step "7/13 отметки уходят на сервер"
 subsonic star --id tr-1 >/dev/null
 mock_state | python3 -c '
 import json
@@ -195,7 +208,7 @@ assert data["ids"] == ["tr-1", "tr-3"], data
 print("в очереди:", len(data["ids"]))
 '
 
-step "9/11 обложка, поток и неверный пароль"
+step "9/13 обложка, поток и неверный пароль"
 subsonic cover --id al-1 | python3 -c '
 import json
 import sys
@@ -239,7 +252,7 @@ assert json.load(sys.stdin)["id"] == "tr-1"
 print("прослушивание отмечено")
 '
 
-step "10/11 офлайн-кэш и выгрузка в папку"
+step "10/13 офлайн-кэш и выгрузка в папку"
 CACHE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/satoria/cache"
 rm -rf "$CACHE_ROOT"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -275,7 +288,7 @@ test -f "$EXPORT_DIR/Neon/City Lights/Chrome Rain.mp3" || {
 }
 rm -rf "$EXPORT_DIR"
 
-step "11/11 сервер не получает изменений файлов и тегов"
+step "11/13 сервер не получает изменений файлов и тегов"
 python3 - <<'PY'
 import json
 import pathlib
@@ -290,6 +303,40 @@ forbidden = {"updateSong", "deleteSong", "deleteAlbum", "updateAlbum", "deleteAr
 assert not (forbidden & set(methods)), sorted(forbidden & set(methods))
 print("изменений файлов на сервере не было:", len(methods), "вызовов")
 PY
+
+step "12/13 формат, который плеер не декодирует, сервер отдаёт в mp3"
+subsonic stream --id tr-6 >/dev/null 2>&1
+python3 - <<'PY'
+import json
+import os
+import pathlib
+
+log = pathlib.Path(os.environ["MOCK_LOG"])
+calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+streams = [call for call in calls if call["method"] == "stream"]
+assert streams, calls
+assert streams[-1].get("params", {}).get("format") == "mp3", streams[-1]
+print("opus запрошен в mp3")
+PY
+
+step "13/13 пароль сервера не попадает в файл настроек"
+CONFIG_DIR="$(mktemp -d)"
+XDG_CONFIG_HOME="$CONFIG_DIR" ./target/release/satoria \
+    --connect "http://127.0.0.1:$MOCK_PORT" \
+    --user "$MOCK_USER" \
+    --password "тайна-не-в-настройках" >/dev/null 2>&1
+SETTINGS_FILE="$CONFIG_DIR/satoria/settings.json"
+test -f "$SETTINGS_FILE" || {
+  echo "файл настроек не создан" >&2
+  exit 1
+}
+if grep -q "тайна-не-в-настройках\|password" "$SETTINGS_FILE"; then
+  echo "пароль сервера попал в файл настроек" >&2
+  cat "$SETTINGS_FILE" >&2
+  exit 1
+fi
+rm -rf "$CONFIG_DIR"
+echo "пароля в настройках нет"
 
 set +e
 WRONG_OUTPUT="$(./target/release/satoria \

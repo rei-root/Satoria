@@ -5684,6 +5684,23 @@ mod tests {
     }
 
     #[test]
+    fn music_mode_offers_local_and_server() {
+        // R3: в панели есть переключатель источника «Локально» / «Сервер».
+        assert_eq!(MusicMode::ALL.len(), 2);
+        assert_eq!(MusicMode::Local.label(), "Локально");
+        assert_eq!(MusicMode::Server.label(), "Сервер");
+    }
+
+    #[test]
+    fn music_mode_is_restored_from_settings() {
+        // R3: выбранный источник переживает перезапуск.
+        assert_eq!(MusicMode::from_name("Server"), Some(MusicMode::Server));
+        assert_eq!(MusicMode::from_name("Local"), Some(MusicMode::Local));
+        assert_eq!(MusicMode::from_name("Local"), Some(MusicMode::Local));
+        assert_eq!(MusicMode::from_name("что-то"), None);
+    }
+
+    #[test]
     fn track_word_is_pluralized() {
         assert_eq!(plural_tracks(1), "трек");
         assert_eq!(plural_tracks(2), "трека");

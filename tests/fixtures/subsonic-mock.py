@@ -32,6 +32,15 @@ CLIENT = "Satoria"
 
 ALBUM_ART = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
+# Настоящий звуковой файл из репозитория: сервер отдаёт его в потоке и при
+# выгрузке, чтобы скачанный трек можно было декодировать (AC3).
+TONE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tone.wav")
+try:
+    with open(TONE_PATH, "rb") as handle:
+        TONE = handle.read()
+except OSError:
+    TONE = b""
+
 
 def _album(album_id: str, name: str, artist: str, year: int) -> dict:
     return {
@@ -90,6 +99,34 @@ SONGS = [
     _song("tr-5", "Static", "Void", "Static", "al-3"),
 ]
 
+# Трек в формате, который плеер не декодирует: opus не входит в сборку
+# symphonia, поэтому такой трек сервер отдаёт в mp3 (R18).
+OPUS_SONG = {
+    **_song("tr-6", "Analog Heart", "Void", "Static", "al-3"),
+    "suffix": "opus",
+    "contentType": "audio/ogg",
+    "path": "Vinyl/Old Records/Analog Heart.opus",
+}
+
+# R13: по MOCK_BULK_TRACKS макет отдаёт ещё и большую библиотеку — столько
+# треков, сколько просят. Проверка 20 000 треков идёт по ней.
+BULK_TRACKS = int(os.environ.get("MOCK_BULK_TRACKS", "0"))
+if BULK_TRACKS > 0:
+    ARTISTS.append({"id": "ar-bulk", "name": "Bulk", "albumCount": 1, "coverArt": "al-bulk"})
+    ALBUMS.append(
+        {
+            "id": "al-bulk",
+            "name": "Mass",
+            "artist": "Bulk",
+            "artistId": "ar-bulk",
+            "songCount": BULK_TRACKS,
+            "duration": BULK_TRACKS * 120,
+            "created": "2026-01-01T00:00:00.000Z",
+            "year": 2026,
+            "coverArt": "al-bulk",
+        }
+    )
+
 
 class State:
     """Состояние макета: плейлисты, отметки, очередь."""
@@ -109,8 +146,17 @@ class State:
             self.calls.append({"method": method, "params": params})
             log_path = os.environ.get("MOCK_LOG")
             if log_path:
+                # В журнал идут только те параметры, по которым видно
+                # поведение клиента; пароль и токен входа не пишутся.
+                visible = {
+                    key: value
+                    for key, value in params.items()
+                    if key in ("id", "format", "time", "submission")
+                }
                 with open(log_path, "a", encoding="utf-8") as handle:
-                    handle.write(json.dumps({"method": method}, ensure_ascii=False) + "\n")
+                    handle.write(
+                        json.dumps({"method": method, "params": visible}, ensure_ascii=False) + "\n"
+                    )
 
     def record_failed_login(self, method: str) -> None:
         with self.lock:
@@ -218,10 +264,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(_error(70, "Album not found."))
                 return
             songs = [s for s in SONGS if s["albumId"] == album_id]
+            if album_id == "al-bulk":
+                songs = [
+                    _song(f"bulk-{index}", f"Bulk {index}", "Bulk", "Mass", "al-bulk")
+                    for index in range(BULK_TRACKS)
+                ]
             self._send(_ok({"album": {**album, "song": songs}}))
             return
         if method == "getSong":
             song = next((s for s in SONGS if s["id"] == params.get("id", "")), None)
+            if song is None and params.get("id") == OPUS_SONG["id"]:
+                song = OPUS_SONG
             if song is None:
                 self._send(_error(70, "Song not found."))
                 return
@@ -237,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
             self._bytes(ALBUM_ART, "image/png")
             return
         if method in ("stream", "download"):
-            self._bytes(b"ID3" + b"\x00" * 32, "audio/mpeg")
+            self._bytes(TONE or (b"ID3" + b"\x00" * 32), "audio/wav")
             return
         if method == "getPlaylists":
             with STATE.lock:
