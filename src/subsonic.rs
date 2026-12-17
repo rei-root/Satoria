@@ -11,6 +11,7 @@ use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::raw::{c_char, c_int};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -554,6 +555,164 @@ pub struct TrackInfo {
     pub suffix: String,
 }
 
+/// Относительный путь файла в папке выгрузки: как на сервере, но без
+/// ведущего корня и без выхода за пределы папки.
+pub fn relative_layout(server_path: &str, suffix: &str) -> Result<PathBuf> {
+    let trimmed = server_path.trim_start_matches('/');
+    let mut result = PathBuf::new();
+    for part in trimmed.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err("путь на сервере выходит за пределы папки".to_string());
+        }
+        result.push(part);
+    }
+    if result.as_os_str().is_empty() {
+        return Err("у трека нет пути на сервере".to_string());
+    }
+    if suffix.is_empty() {
+        return Ok(result);
+    }
+    result.set_extension(suffix);
+    Ok(result)
+}
+
+/// Офлайн-кэш скачанных треков: файлы в своём каталоге и лимит по размеру.
+///
+/// Требования задачи 019: R4, R6, R7.
+pub struct Cache {
+    root: PathBuf,
+    limit_bytes: u64,
+}
+
+impl Cache {
+    /// Новый кэш в каталоге данных Satoria с лимитом в байтах.
+    pub fn new(limit_bytes: u64) -> Option<Self> {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+                Some(home.join(".local").join("share"))
+            })?;
+        Some(Self {
+            root: base.join("satoria").join("cache"),
+            limit_bytes,
+        })
+    }
+
+    /// Каталог кэша.
+    #[allow(dead_code)]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Положить трек в кэш под его путём с сервера.
+    pub fn put(&self, id: &str, layout: &Path, bytes: &[u8]) -> Result<PathBuf> {
+        let target = self.root.join(id).join(layout);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("каталог кэша не создан: {error}"))?;
+        }
+        std::fs::write(&target, bytes).map_err(|error| format!("трек в кэш не записан: {error}"))?;
+        Ok(target)
+    }
+
+    /// Есть ли трек в кэше.
+    #[allow(dead_code)]
+    pub fn has(&self, id: &str) -> bool {
+        self.root.join(id).is_dir()
+    }
+
+    /// Размер кэша в байтах.
+    pub fn size(&self) -> u64 {
+        self.entries().iter().map(|entry| entry.size).sum()
+    }
+
+    /// Записи кэша: трек, размер и время загрузки.
+    pub fn entries(&self) -> Vec<CacheEntry> {
+        let mut entries = Vec::new();
+        let Ok(dirs) = std::fs::read_dir(&self.root) else {
+            return entries;
+        };
+        for dir in dirs.flatten() {
+            let id = dir.file_name().to_string_lossy().to_string();
+            let (size, modified) = folder_size(&dir.path());
+            entries.push(CacheEntry {
+                id,
+                size,
+                modified,
+            });
+        }
+        entries
+    }
+
+    /// Убрать старые треки, пока кэш не влез в лимит.
+    ///
+    /// Явно выгруженные в папку треки не трогаются: их копия лежит
+    /// отдельно, и удаление копии в кэше ломает офлайн-прослушивание.
+    pub fn trim(&self, keep: &[String]) -> Result<Vec<String>> {
+        let mut entries = self.entries();
+        entries.sort_by(|left, right| left.modified.cmp(&right.modified));
+        let mut removed = Vec::new();
+        let mut total = entries.iter().map(|entry| entry.size).sum::<u64>();
+        for entry in entries {
+            if total <= self.limit_bytes {
+                break;
+            }
+            if keep.iter().any(|id| id == &entry.id) {
+                continue;
+            }
+            let directory = self.root.join(&entry.id);
+            if std::fs::remove_dir_all(&directory).is_ok() {
+                total = total.saturating_sub(entry.size);
+                removed.push(entry.id);
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// Запись кэша: трек, размер и время загрузки.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheEntry {
+    /// Идентификатор трека на сервере.
+    pub id: String,
+    /// Размер файлов трека в байтах.
+    pub size: u64,
+    /// Время последней загрузки.
+    pub modified: std::time::SystemTime,
+}
+
+/// Размер файлов в папке и время их последнего изменения.
+///
+/// Раскладка кэша повторяет путь сервера, поэтому файлы лежат во вложенных
+/// папках — обход должен быть вглубь, а не по верхнему уровню.
+fn folder_size(root: &Path) -> (u64, std::time::SystemTime) {
+    let mut size = 0;
+    let mut modified = std::time::SystemTime::UNIX_EPOCH;
+    let Ok(dirs) = std::fs::read_dir(root) else {
+        return (size, modified);
+    };
+    for entry in dirs.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            let (inner_size, inner_modified) = folder_size(&entry.path());
+            size += inner_size;
+            modified = modified.max(inner_modified);
+            continue;
+        }
+        size += meta.len();
+        if let Ok(time) = meta.modified() {
+            modified = modified.max(time);
+        }
+    }
+    (size, modified)
+}
+
 /// Разобрать ответ с массивом: `artists.index[].artist`.
 fn index_artists(answer: &Value) -> Vec<Value> {
     answer
@@ -666,11 +825,19 @@ fn unencrypted_warning(url: &str) -> Option<String> {
     }
 }
 
+/// Лимит офлайн-кэша: по умолчанию 2 ГиБ, переопределяется переменной.
+fn cache_limit_bytes() -> u64 {
+    std::env::var("SATORIA_CACHE_LIMIT_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(2 * 1024 * 1024 * 1024)
+}
+
 /// Выполнить действие клиента и вернуть результат в JSON.
 ///
 /// Действия: `library`, `search`, `album`, `playlists`, `playlist-rename`,
 /// `playlist-delete`, `star`, `scrobble`, `queue`, `cover`, `stream`,
-/// `download`, `track`.
+/// `download`, `track`, `cache`, `export`.
 pub fn run(
     url: &str,
     user: &str,
@@ -782,6 +949,45 @@ pub fn run(
                 "id": track,
                 "bytes": bytes.len(),
                 "content_type": content_type,
+            }))
+        }
+        "cache" => {
+            // R4, R6, R7: трек скачивается в офлайн-кэш, лишнее вытесняется.
+            let track = id.ok_or("кэшу нужен трек: --id")?;
+            let limit = cache_limit_bytes();
+            let cache = Cache::new(limit).ok_or("нет каталога данных".to_string())?;
+            let info = client.track(track)?;
+            let (bytes, _) = client.download(track)?;
+            let layout = relative_layout(&info.path, &info.suffix)?;
+            let path = cache.put(track, &layout, &bytes)?;
+            let removed = cache.trim(&[track.to_string()])?;
+            Ok(json!({
+                "id": track,
+                "path": path.to_string_lossy(),
+                "bytes": bytes.len(),
+                "cache_bytes": cache.size(),
+                "limit_bytes": limit,
+                "removed": removed,
+            }))
+        }
+        "export" => {
+            // R9, R10: трек выгружается в папку раскладкой как на сервере.
+            let track = id.ok_or("выгрузке в папку нужен трек: --id")?;
+            let folder = set.ok_or("выгрузке в папку нужна папка: --set")?;
+            let info = client.track(track)?;
+            let (bytes, _) = client.download(track)?;
+            let layout = relative_layout(&info.path, &info.suffix)?;
+            let target = PathBuf::from(folder).join(&layout);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("папка выгрузки не создана: {error}"))?;
+            }
+            std::fs::write(&target, &bytes)
+                .map_err(|error| format!("файл в папку не записан: {error}"))?;
+            Ok(json!({
+                "id": track,
+                "path": target.to_string_lossy(),
+                "bytes": bytes.len(),
             }))
         }
         "queue" => {
@@ -918,5 +1124,25 @@ mod tests {
         assert!(decodable("m4a"));
         assert!(!decodable("opus"));
         assert!(!decodable("wma"));
+    }
+
+    #[test]
+    fn layout_keeps_server_folders() {
+        // R10: раскладка в папке повторяет путь на сервере.
+        assert_eq!(
+            relative_layout("Neon/City Lights/Chrome Rain.mp3", "mp3").unwrap(),
+            PathBuf::from("Neon/City Lights/Chrome Rain.mp3")
+        );
+        assert_eq!(
+            relative_layout("/Neon/City Lights/Chrome Rain", "flac").unwrap(),
+            PathBuf::from("Neon/City Lights/Chrome Rain.flac")
+        );
+    }
+
+    #[test]
+    fn layout_refuses_to_leave_the_folder() {
+        // Путь с сервера не должен выводить файл за пределы папки выгрузки.
+        assert!(relative_layout("../etc/passwd", "").is_err());
+        assert!(relative_layout("", "").is_err());
     }
 }

@@ -5,10 +5,10 @@
 #   1. релизная сборка;
 #   2. все тесты зелёные;
 #   3. вход по токену: сервер принимает u + t + s и отдаёт исполнителей;
-#   4. поиск на сервере находит трек по названию, исполнителю и альбому;
-#   5. плейлист сервера: создать, прочитать, переименовать, удалить;
-#   6. отметки: «в избранное» и прослушивание уходят на сервер;
-#   7. очередь сохраняется на сервере и читается обратно;
+step "5/11 поиск на сервере находит трек по названию, исполнителю и альбому"
+step "6/11 плейлисты сервера: создать, прочитать, переименовать, удалить"
+step "7/11 отметки: «в избранное» и прослушивание уходят на сервер"
+step "8/11 очередь сохраняется на сервере и читается обратно"
 #   8. обложка и поток приходят с сервера;
 #   9. неверный пароль даёт понятное сообщение, без повторов.
 #
@@ -53,6 +53,8 @@ trap cleanup EXIT
 start_mock() {
     TMPDIR_SATORIA="$(mktemp -d)"
     local port_file="$TMPDIR_SATORIA/port"
+    MOCK_LOG="$TMPDIR_SATORIA/calls.jsonl"
+    export MOCK_LOG
     python3 "$MOCK_SCRIPT" --port 0 >"$port_file" 2>"$TMPDIR_SATORIA/mock.log" &
     MOCK_PID=$!
     local waited=0
@@ -101,16 +103,16 @@ with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/_state") as respons
 PY
 }
 
-step "1/9 релизная сборка"
+step "1/11 релизная сборка"
 cargo build --release --quiet
 
-step "2/9 тесты"
+step "2/11 тесты"
 cargo test --all-targets --quiet
 
-step "3/9 макет протокола"
+step "3/11 макет протокола"
 start_mock
 
-step "4/9 вход по токену и обзор"
+step "4/11 вход по токену и обзор"
 subsonic library | python3 -c '
 import json
 import sys
@@ -124,7 +126,7 @@ assert [al["name"] for al in neon["albums"]] == ["City Lights", "Night Drive"], 
 print("исполнителей:", len(artists), "альбомов у Neon:", len(neon["albums"]))
 '
 
-step "5/9 поиск на сервере"
+step "5/11 поиск на сервере"
 subsonic search --query neon | python3 -c '
 import json
 import sys
@@ -136,7 +138,7 @@ assert data["artists"] == [], data["artists"]
 print("найдено треков:", len(songs))
 '
 
-step "6/9 плейлисты сервера"
+step "6/11 плейлисты сервера"
 subsonic playlists --name "Оракул" --add tr-1,tr-2 | python3 -c '
 import json
 import sys
@@ -170,7 +172,7 @@ assert json.load(sys.stdin)["playlists"] == []
 print("плейлист удалён")
 '
 
-step "7/9 отметки уходят на сервер"
+step "7/11 отметки уходят на сервер"
 subsonic star --id tr-1 >/dev/null
 mock_state | python3 -c '
 import json
@@ -183,7 +185,7 @@ assert "star" in methods, methods
 print("отмечено:", state["starred"])
 '
 
-step "8/9 очередь сохраняется на сервере"
+step "8/11 очередь сохраняется на сервере"
 subsonic queue --set tr-1,tr-3 | python3 -c '
 import json
 import sys
@@ -193,7 +195,7 @@ assert data["ids"] == ["tr-1", "tr-3"], data
 print("в очереди:", len(data["ids"]))
 '
 
-step "9/9 обложка, поток и неверный пароль"
+step "9/11 обложка, поток и неверный пароль"
 subsonic cover --id al-1 | python3 -c '
 import json
 import sys
@@ -236,6 +238,58 @@ import sys
 assert json.load(sys.stdin)["id"] == "tr-1"
 print("прослушивание отмечено")
 '
+
+step "10/11 офлайн-кэш и выгрузка в папку"
+CACHE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/satoria/cache"
+rm -rf "$CACHE_ROOT"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+subsonic cache --id tr-1 | python3 -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+assert data["bytes"] > 0, data
+assert data["path"].endswith("Neon/City Lights/Chrome Rain.mp3"), data
+assert data["cache_bytes"] == data["bytes"], data
+print("кэш:", data["path"])
+'
+test -f "$CACHE_ROOT/tr-1/Neon/City Lights/Chrome Rain.mp3" || {
+  echo "трек не лёг в кэш по раскладке сервера" >&2
+  exit 1
+}
+
+EXPORT_DIR="$(mktemp -d)"
+subsonic export --id tr-1 --set "$EXPORT_DIR" | python3 -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+assert data["bytes"] > 0, data
+assert data["path"].endswith("Neon/City Lights/Chrome Rain.mp3"), data
+print("выгружено:", data["path"])
+'
+test -f "$EXPORT_DIR/Neon/City Lights/Chrome Rain.mp3" || {
+  echo "файл выгрузки лёг не по пути сервера" >&2
+  exit 1
+}
+rm -rf "$EXPORT_DIR"
+
+step "11/11 сервер не получает изменений файлов и тегов"
+python3 - <<'PY'
+import json
+import pathlib
+import sys
+
+log = pathlib.Path(__import__("os").environ["MOCK_LOG"])
+methods = []
+for line in log.read_text(encoding="utf-8").splitlines():
+    if line.strip():
+        methods.append(json.loads(line)["method"])
+forbidden = {"updateSong", "deleteSong", "deleteAlbum", "updateAlbum", "deleteArtist"}
+assert not (forbidden & set(methods)), sorted(forbidden & set(methods))
+print("изменений файлов на сервере не было:", len(methods), "вызовов")
+PY
 
 set +e
 WRONG_OUTPUT="$(./target/release/satoria \

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import json
 import signal
 import sys
@@ -100,6 +101,10 @@ class State:
     def record(self, method: str, params: dict) -> None:
         with self.lock:
             self.calls.append({"method": method, "params": params})
+            log_path = os.environ.get("MOCK_LOG")
+            if log_path:
+                with open(log_path, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"method": method}, ensure_ascii=False) + "\n")
 
     def record_failed_login(self, method: str) -> None:
         with self.lock:
