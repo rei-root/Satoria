@@ -19,7 +19,7 @@
   covers: [R1]
   file: tests/unit/test_subsonic_protocol.py
   fn: test_query_values_are_escaped
-- id: T019_unit_ids_split
+- id: T019_unit_ids_split_protocol
   layer: unit
   covers: [R2]
   file: tests/unit/test_subsonic_protocol.py

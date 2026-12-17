@@ -27,11 +27,13 @@ MOCK_PASSWORD = "satori-mock-pass"
 
 
 @contextlib.contextmanager
-def mock_server(project_root: Path, bulk_tracks: int = 0):
+def mock_server(project_root: Path, bulk_tracks: int = 0, hide_tracks: str = ""):
     """Поднять макет протокола и отдать его адрес."""
     environment = dict(os.environ)
     if bulk_tracks:
         environment["MOCK_BULK_TRACKS"] = str(bulk_tracks)
+    if hide_tracks:
+        environment["MOCK_HIDE_TRACKS"] = hide_tracks
     process = subprocess.Popen(
         [sys.executable, str(project_root / "tests" / "fixtures" / "subsonic-mock.py"), "--port", "0"],
         stdout=subprocess.PIPE,
@@ -250,6 +252,23 @@ def test_server_track_is_cached_and_decodable(binary, project_root, tmp_path, mo
     assert path.is_file(), path
     info = json_output(binary, "--info", str(path))
     assert info["duration_seconds"] > 0, info
+
+
+def test_deleted_on_server_track_stays_in_list(binary, project_root, tmp_path, monkeypatch):
+    """Удалённый на сервере трек остаётся в списке и играет локально (ASSUMED-1)."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with mock_server(project_root) as url:
+        cached = client(binary, url, "cache", "--id", "tr-1")
+        assert cached.returncode == 0, cached.stderr
+    # Сервер больше не отдаёт трек: он удалён на сервере.
+    with mock_server(project_root, hide_tracks="tr-1") as url:
+        result = client(binary, url, "catalog")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+    assert data["deleted"] == 1, data
+    stored = tmp_path / "satoria" / "cache" / "tr-1"
+    assert stored.is_dir(), stored
+    assert any(stored.rglob("*.mp3")), stored
 
 
 def test_library_of_twenty_thousand_tracks_is_loaded(binary, project_root):

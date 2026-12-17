@@ -1,5 +1,5 @@
 # Слой e2e задачи 019-satoria-subsonic.
-- id: T019_e2e_oracle
+- id: T019_e2e_oracle_full
   layer: e2e
   covers: [R1, R2, R4, R5, R6, R7, R8, R9, R10, R12, R15, R16, R17, R18, AC1, AC2, AC4, AC5, AC6, AC7, AC8, AC10]
   file: tests/e2e/test_subsonic_oracle.py

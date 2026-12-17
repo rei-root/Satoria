@@ -2315,10 +2315,17 @@ impl SatoriaApp {
             Pos2::new(text_x, rect.bottom() - 20.0),
             Vec2::new((rect.right() - text_x - 18.0).max(20.0), 14.0),
         );
+        // Трек, удалённый на сервере, помечается: локальная копия осталась,
+        // но на сервере его уже нет (ASSUMED-1).
+        let subtitle = if track.deleted {
+            format!("{} · удалено с сервера", track.artist)
+        } else {
+            track.artist.clone()
+        };
         self.draw_row_text(
             painter,
             subtitle_rect,
-            &track.artist,
+            &subtitle,
             FontId { size: 10.5, family: FontFamily::Proportional },
             palette.text_muted,
             response.hovered(),
@@ -2341,24 +2348,41 @@ impl SatoriaApp {
                 let outcome: Result<(PathBuf, String), String> =
                     match subsonic::client_from_settings(&settings) {
                         Ok(client) => {
-                            let layout =
-                                subsonic::relative_layout(&target.path, &target.suffix);
-                            match layout {
-                                Ok(layout) => match client.download(&target.id) {
-                                    Ok((bytes, _)) => {
-                                        match subsonic::Cache::new(subsonic::cache_limit()) {
-                                            Some(cache) => {
-                                                match cache.put(&target.id, &layout, &bytes) {
-                                                    Ok(path) => Ok((path, target.title.clone())),
-                                                    Err(error) => Err(error),
+                            // Трек, удалённый на сервере, играет из кэша:
+                            // на сервере его уже нет (ASSUMED-1).
+                            let cached = subsonic::Cache::new(subsonic::cache_limit())
+                                .and_then(|cache| cache.track_path(&target.id));
+                            match cached {
+                                Some(path) => Ok((path, target.title.clone())),
+                                None => {
+                                    let layout =
+                                        subsonic::relative_layout(&target.path, &target.suffix);
+                                    match layout {
+                                        Ok(layout) => match client.download(&target.id) {
+                                            Ok((bytes, _)) => {
+                                                match subsonic::Cache::new(
+                                                    subsonic::cache_limit(),
+                                                ) {
+                                                    Some(cache) => {
+                                                        match cache.put(
+                                                            &target.id,
+                                                            &layout,
+                                                            &bytes,
+                                                        ) {
+                                                            Ok(path) => {
+                                                                Ok((path, target.title.clone()))
+                                                            }
+                                                            Err(error) => Err(error),
+                                                        }
+                                                    }
+                                                    None => Err("нет каталога данных".to_string()),
                                                 }
                                             }
-                                            None => Err("нет каталога данных".to_string()),
-                                        }
+                                            Err(error) => Err(error),
+                                        },
+                                        Err(error) => Err(error),
                                     }
-                                    Err(error) => Err(error),
-                                },
-                                Err(error) => Err(error),
+                                }
                             }
                         }
                         Err(error) => Err(error),
@@ -2409,7 +2433,7 @@ impl SatoriaApp {
             .name("satoria-server".to_string())
             .spawn(move || {
                 let outcome = match subsonic::client_from_settings(&settings) {
-                    Ok(client) => match subsonic::ServerLibrary::load(&client) {
+                    Ok(client) => match subsonic::load_catalog(&client) {
                         Ok(library) => ServerOutcome {
                             library: Some(library),
                             error: None,

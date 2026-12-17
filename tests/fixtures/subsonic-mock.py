@@ -99,6 +99,14 @@ SONGS = [
     _song("tr-5", "Static", "Void", "Static", "al-3"),
 ]
 
+# ASSUMED-1: по MOCK_HIDE_TRACKS макет прячет треки — как будто их удалили
+# на сервере. Локальная копия при этом остаётся.
+HIDDEN_TRACKS = {
+    track.strip()
+    for track in os.environ.get("MOCK_HIDE_TRACKS", "").split(",")
+    if track.strip()
+}
+
 # Трек в формате, который плеер не декодирует: opus не входит в сборку
 # symphonia, поэтому такой трек сервер отдаёт в mp3 (R18).
 OPUS_SONG = {
@@ -263,7 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             if album is None:
                 self._send(_error(70, "Album not found."))
                 return
-            songs = [s for s in SONGS if s["albumId"] == album_id]
+            songs = [
+                s for s in SONGS if s["albumId"] == album_id and s["id"] not in HIDDEN_TRACKS
+            ]
             if album_id == "al-bulk":
                 songs = [
                     _song(f"bulk-{index}", f"Bulk {index}", "Bulk", "Mass", "al-bulk")
@@ -272,8 +282,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(_ok({"album": {**album, "song": songs}}))
             return
         if method == "getSong":
-            song = next((s for s in SONGS if s["id"] == params.get("id", "")), None)
-            if song is None and params.get("id") == OPUS_SONG["id"]:
+            song_id = params.get("id", "")
+            if song_id in HIDDEN_TRACKS:
+                self._send(_error(70, "Song not found."))
+                return
+            song = next((s for s in SONGS if s["id"] == song_id), None)
+            if song is None and song_id == OPUS_SONG["id"]:
                 song = OPUS_SONG
             if song is None:
                 self._send(_error(70, "Song not found."))

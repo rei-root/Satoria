@@ -480,16 +480,17 @@ impl Client {
     }
 
     /// Трек сервера: идентификатор, название, путь и формат.
-    pub fn track(&self, id: &str) -> Result<TrackInfo> {
+    pub fn track(&self, id: &str) -> Result<ServerTrack> {
         let answer = self.call("getSong", &[("id", id)])?;
         let song = answer.get("song").ok_or("сервер не вернул трек".to_string())?;
-        Ok(TrackInfo {
+        Ok(ServerTrack {
             id: song.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
             title: song.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
             artist: song.get("artist").and_then(Value::as_str).unwrap_or_default().to_string(),
             album: song.get("album").and_then(Value::as_str).unwrap_or_default().to_string(),
             path: song.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
             suffix: song.get("suffix").and_then(Value::as_str).unwrap_or_default().to_string(),
+            deleted: false,
         })
     }
 
@@ -642,23 +643,6 @@ fn decodable(suffix: &str) -> bool {
     )
 }
 
-/// Трек сервера: то, что нужно для показа и раскладки файлов.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TrackInfo {
-    /// Идентификатор трека на сервере.
-    pub id: String,
-    /// Название трека.
-    pub title: String,
-    /// Исполнитель.
-    pub artist: String,
-    /// Альбом.
-    pub album: String,
-    /// Путь на сервере — по нему раскладываются файлы (R10).
-    pub path: String,
-    /// Формат файла на сервере.
-    pub suffix: String,
-}
-
 /// Альбом сервера: то, что показывает панель в режиме «Сервер».
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerAlbum {
@@ -687,6 +671,11 @@ pub struct ServerTrack {
     pub path: String,
     /// Формат файла на сервере.
     pub suffix: String,
+    /// Трек удалён на сервере, но локальная копия осталась.
+    ///
+    /// Требование ASSUMED-1: удалённый на сервере трек не пропадает —
+    /// копия в кэше и в папке выгрузки остаётся, а в списке он помечен.
+    pub deleted: bool,
 }
 
 /// Библиотека сервера: альбомы и их треки.
@@ -751,6 +740,7 @@ impl ServerLibrary {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .to_string(),
+                                deleted: false,
                             })
                             .collect()
                     })
@@ -783,6 +773,64 @@ impl ServerLibrary {
     pub fn album(&self, id: &str) -> Option<&ServerAlbum> {
         self.albums.iter().find(|album| album.id == id)
     }
+
+    /// Вернуть в список треки, которых на сервере уже нет, но которые лежат
+    /// локально: копия в кэше и в папке выгрузки остаётся, трек помечен.
+    ///
+    /// Требование ASSUMED-1: удаление на сервере не уносит локальную копию
+    /// и не ломает прослушивание.
+    pub fn merge_deleted(&mut self, local: Vec<ServerTrack>) {
+        let known: Vec<String> = self
+            .albums
+            .iter()
+            .flat_map(|album| album.tracks.iter())
+            .map(|track| track.id.clone())
+            .collect();
+        let mut missing: Vec<ServerTrack> = local
+            .into_iter()
+            .filter(|track| !known.contains(&track.id))
+            .map(|mut track| {
+                track.deleted = true;
+                track
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        missing.sort_by(|left, right| left.artist.cmp(&right.artist).then(left.title.cmp(&right.title)));
+        let album_name = "Удалено с сервера";
+        let album = self
+            .albums
+            .iter_mut()
+            .find(|album| album.name == album_name);
+        match album {
+            Some(album) => album.tracks.extend(missing),
+            None => self.albums.push(ServerAlbum {
+                id: "deleted".to_string(),
+                name: album_name.to_string(),
+                artist: String::new(),
+                tracks: missing,
+            }),
+        }
+    }
+
+    /// Число треков, удалённых на сервере, но оставшихся локально.
+    pub fn deleted_count(&self) -> usize {
+        self.albums
+            .iter()
+            .flat_map(|album| album.tracks.iter())
+            .filter(|track| track.deleted)
+            .count()
+    }
+}
+
+/// Забрать библиотеку сервера вместе с локальными копиями удалённых треков.
+pub fn load_catalog(client: &Client) -> Result<ServerLibrary> {
+    let mut library = ServerLibrary::load(client)?;
+    if let Some(cache) = Cache::new(cache_limit()) {
+        library.merge_deleted(cache.local_tracks());
+    }
+    Ok(library)
 }
 
 /// Относительный путь файла в папке выгрузки: как на сервере, но без
@@ -849,10 +897,69 @@ impl Cache {
         Ok(target)
     }
 
+    /// Положить трек в кэш вместе с его метаданными.
+    ///
+    /// Метаданные нужны, чтобы трек, удалённый на сервере, остался виден
+    /// в списке: по одному идентификатору его не назвать (ASSUMED-1).
+    pub fn put_track(&self, track: &ServerTrack, bytes: &[u8]) -> Result<PathBuf> {
+        let layout = relative_layout(&track.path, &track.suffix)?;
+        let path = self.put(&track.id, &layout, bytes)?;
+        let meta = json!({
+            "id": track.id,
+            "title": track.title,
+            "artist": track.artist,
+            "album": track.album,
+            "path": track.path,
+            "suffix": track.suffix,
+        });
+        let meta_path = self.root.join(&track.id).join("meta.json");
+        std::fs::write(&meta_path, meta.to_string())
+            .map_err(|error| format!("метаданные трека в кэш не записаны: {error}"))?;
+        Ok(path)
+    }
+
+    /// Локальные копии треков из кэша: то, что осталось после удаления
+    /// на сервере.
+    pub fn local_tracks(&self) -> Vec<ServerTrack> {
+        let mut tracks = Vec::new();
+        let Ok(dirs) = std::fs::read_dir(&self.root) else {
+            return tracks;
+        };
+        for dir in dirs.flatten() {
+            let meta_path = dir.path().join("meta.json");
+            let Ok(text) = std::fs::read_to_string(&meta_path) else {
+                continue;
+            };
+            let Ok(meta) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            tracks.push(ServerTrack {
+                id: meta.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+                title: meta.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+                artist: meta.get("artist").and_then(Value::as_str).unwrap_or_default().to_string(),
+                album: meta.get("album").and_then(Value::as_str).unwrap_or_default().to_string(),
+                path: meta.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
+                suffix: meta.get("suffix").and_then(Value::as_str).unwrap_or_default().to_string(),
+                deleted: true,
+            });
+        }
+        tracks
+    }
+
     /// Есть ли трек в кэше.
     #[allow(dead_code)]
     pub fn has(&self, id: &str) -> bool {
         self.root.join(id).is_dir()
+    }
+
+    /// Путь к файлу трека в кэше: он лежит по раскладке сервера.
+    pub fn track_path(&self, id: &str) -> Option<PathBuf> {
+        let directory = self.root.join(id);
+        let mut found: Vec<PathBuf> = Vec::new();
+        collect_files(&directory, &mut found);
+        found
+            .into_iter()
+            .find(|path| path.extension().is_some())
     }
 
     /// Размер кэша в байтах.
@@ -913,6 +1020,23 @@ pub struct CacheEntry {
     pub size: u64,
     /// Время последней загрузки.
     pub modified: std::time::SystemTime,
+}
+
+/// Собрать все файлы папки и её подпапок.
+fn collect_files(root: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(dirs) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in dirs.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_files(&entry.path(), found);
+            continue;
+        }
+        found.push(entry.path());
+    }
 }
 
 /// Размер файлов в папке и время их последнего изменения.
@@ -1094,10 +1218,13 @@ pub fn run(
         }
         "catalog" => {
             // R13: вся библиотека сервера целиком — как её видит плеер.
-            let library = ServerLibrary::load(&client)?;
+            // ASSUMED-1: удалённые на сервере треки, оставшиеся в кэше,
+            // тоже попадают в список — с пометкой.
+            let library = load_catalog(&client)?;
             Ok(json!({
                 "albums": library.albums.len(),
                 "tracks": library.track_count(),
+                "deleted": library.deleted_count(),
             }))
         }
         "search" => {
@@ -1199,8 +1326,7 @@ pub fn run(
             let cache = Cache::new(limit).ok_or("нет каталога данных".to_string())?;
             let info = client.track(track)?;
             let (bytes, _) = client.download(track)?;
-            let layout = relative_layout(&info.path, &info.suffix)?;
-            let path = cache.put(track, &layout, &bytes)?;
+            let path = cache.put_track(&info, &bytes)?;
             let removed = cache.trim(&[track.to_string()])?;
             Ok(json!({
                 "id": track,

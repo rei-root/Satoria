@@ -24,27 +24,27 @@
   covers: [R12, AC4]
   file: tests/integration/test_subsonic_client.py
   fn: test_playlist_is_renamed_and_deleted
-- id: T019_int_annotations
+- id: T019_int_annotations_to_server
   layer: integration
   covers: [R2, AC5]
   file: tests/integration/test_subsonic_client.py
   fn: test_star_and_scrobble_reach_the_server
-- id: T019_int_queue
+- id: T019_int_queue_to_server
   layer: integration
   covers: [R2, AC6]
   file: tests/integration/test_subsonic_client.py
   fn: test_queue_is_saved_on_the_server
-- id: T019_int_media
+- id: T019_int_media_from_server
   layer: integration
   covers: [R2, R8, AC1]
   file: tests/integration/test_subsonic_client.py
   fn: test_cover_and_stream_come_from_the_server
-- id: T019_int_wrong_password
+- id: T019_int_wrong_password_message
   layer: integration
   covers: [R1, AC10]
   file: tests/integration/test_subsonic_client.py
   fn: test_wrong_password_gives_a_clear_message_and_no_retry
-- id: T019_int_unreachable
+- id: T019_int_unreachable_message
   layer: integration
   covers: [R4, AC9]
   file: tests/integration/test_subsonic_client.py
@@ -94,3 +94,8 @@
   covers: [R4, AC3]
   file: tests/integration/test_subsonic_client.py
   fn: test_server_track_is_cached_and_decodable
+- id: T019_int_deleted_on_server
+  layer: integration
+  covers: [ASSUMED-1]
+  file: tests/integration/test_subsonic_client.py
+  fn: test_deleted_on_server_track_stays_in_list
