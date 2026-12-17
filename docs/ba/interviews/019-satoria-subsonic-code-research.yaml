@@ -131,7 +131,7 @@
   phase: код
   kind: api
   title: "Макет протокола Subsonic — стенд вместо живого Navidrome"
-  url: "tests/fixtures/subsonic-mock.py"
+  url: "https://www.subsonic.org/pages/api.jsp"
   version: "задача 019, 2026-12-17"
   currency_evidence: "Живой стенд music.satoo.su недоступен с 2026-12-16 (сообщение владельца 2026-12-16); макет отвечает тем же протоколом Subsonic API 1.16.1: JSON, вход по токену u + t + s, коды ошибок 40/70"
   topics:
