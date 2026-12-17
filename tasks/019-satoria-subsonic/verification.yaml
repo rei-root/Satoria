@@ -1,0 +1,123 @@
+task_id: 019-satoria-subsonic
+ts: '2026-12-17T08:32:30+00:00'
+layer1:
+  status: pass
+  items:
+  - id: AC1
+    verified: true
+  - id: AC2
+    verified: true
+  - id: AC3
+    verified: true
+  - id: AC4
+    verified: true
+  - id: AC5
+    verified: true
+  - id: AC6
+    verified: true
+  - id: AC7
+    verified: true
+  - id: AC8
+    verified: true
+  - id: AC9
+    verified: true
+  - id: AC10
+    verified: true
+layer2:
+  status: pass
+  uncovered: []
+  covered_by_layer_test:
+  - AC1
+  - AC10
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC6
+  - AC7
+  - AC8
+  - AC9
+  - R1
+  - R10
+  - R11
+  - R12
+  - R13
+  - R14
+  - R15
+  - R16
+  - R17
+  - R18
+  - R2
+  - R3
+  - R4
+  - R5
+  - R6
+  - R7
+  - R8
+  - R9
+  covered_by_oracle_only: []
+layer3:
+  status: pass
+  e2e_test_ids:
+  - T019_e2e_oracle
+  - T019_e2e_oracle_full
+pytest_result:
+  exit_code: 0
+  argv:
+  - /home/sato/.local/share/uv/tools/skill-for-ai-orch/bin/python
+  - -m
+  - pytest
+  - -q
+  - --tb=no
+  - --no-header
+  - -p
+  - no:cacheprovider
+  - tests/unit/test_subsonic_protocol.py::test_token_is_md5_of_password_and_salt
+  - tests/unit/test_subsonic_protocol.py::test_address_is_parsed_with_scheme_host_and_port
+  - tests/unit/test_subsonic_protocol.py::test_address_without_scheme_is_rejected
+  - tests/unit/test_subsonic_protocol.py::test_query_values_are_escaped
+  - tests/unit/test_subsonic_protocol.py::test_ids_are_split_by_comma
+  - tests/unit/test_subsonic_protocol.py::test_plain_http_warns_that_password_is_sent_open
+  - tests/integration/test_subsonic_client.py::test_library_lists_artists_and_albums
+  - tests/integration/test_subsonic_client.py::test_search_finds_track_by_title
+  - tests/integration/test_subsonic_client.py::test_album_lists_its_tracks
+  - tests/integration/test_subsonic_client.py::test_playlist_is_created_and_read_back
+  - tests/integration/test_subsonic_client.py::test_playlist_is_renamed_and_deleted
+  - tests/integration/test_subsonic_client.py::test_star_and_scrobble_reach_the_server
+  - tests/integration/test_subsonic_client.py::test_queue_is_saved_on_the_server
+  - tests/integration/test_subsonic_client.py::test_cover_and_stream_come_from_the_server
+  - tests/integration/test_subsonic_client.py::test_wrong_password_gives_a_clear_message_and_no_retry
+  - tests/integration/test_subsonic_client.py::test_unreachable_server_gives_a_clear_message
+  - tests/e2e/test_subsonic_oracle.py::test_subsonic_oracle_is_green
+  - tests/unit/test_subsonic_protocol.py::test_ids_are_split_by_comma
+  - tests/unit/test_subsonic_protocol.py::test_unsupported_format_is_asked_as_mp3
+  - tests/unit/test_subsonic_protocol.py::test_layout_keeps_server_folders
+  - tests/unit/test_subsonic_protocol.py::test_layout_refuses_to_leave_the_folder
+  - tests/unit/test_subsonic_protocol.py::test_password_never_goes_into_settings
+  - tests/unit/test_subsonic_protocol.py::test_settings_keep_server_address_and_login
+  - tests/unit/test_subsonic_protocol.py::test_cache_limit_has_a_default_and_can_be_overridden
+  - tests/unit/test_subsonic_protocol.py::test_music_mode_offers_local_and_server
+  - tests/unit/test_subsonic_protocol.py::test_music_mode_is_restored_from_settings
+  - tests/integration/test_subsonic_client.py::test_star_and_scrobble_reach_the_server
+  - tests/integration/test_subsonic_client.py::test_queue_is_saved_on_the_server
+  - tests/integration/test_subsonic_client.py::test_cover_and_stream_come_from_the_server
+  - tests/integration/test_subsonic_client.py::test_wrong_password_gives_a_clear_message_and_no_retry
+  - tests/integration/test_subsonic_client.py::test_unreachable_server_gives_a_clear_message
+  - tests/integration/test_subsonic_client.py::test_all_server_libraries_are_connected
+  - tests/integration/test_subsonic_client.py::test_unsupported_format_is_requested_as_mp3
+  - tests/integration/test_subsonic_client.py::test_download_keeps_the_original_bytes
+  - tests/integration/test_subsonic_client.py::test_cache_stores_track_under_server_layout
+  - tests/integration/test_subsonic_client.py::test_cache_drops_oldest_beyond_limit
+  - tests/integration/test_subsonic_client.py::test_export_writes_server_layout
+  - tests/integration/test_subsonic_client.py::test_password_is_not_written_to_settings
+  - tests/integration/test_subsonic_client.py::test_library_of_twenty_thousand_tracks_is_loaded
+  - tests/integration/test_subsonic_client.py::test_server_track_is_cached_and_decodable
+  - tests/e2e/test_subsonic_oracle.py::test_subsonic_oracle_is_green
+  - tests/integration/test_subsonic_client.py::test_deleted_on_server_track_stays_in_list
+  stdout_tail: '...................................                                      [100%]
+
+    35 passed in 25.08s
+
+    '
+  passed: 35
+combined: accepted
