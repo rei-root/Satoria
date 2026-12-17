@@ -72,7 +72,45 @@ fn main() -> ExitCode {
             set.as_deref(),
         ),
         cli::Command::Run { file } => run(file),
+        cli::Command::Connect {
+            url,
+            user,
+            password,
+        } => connect(&url, &user, &password),
     }
+}
+
+/// Подключить сервер: адрес и логин — в настройки, пароль — в связку ключей.
+///
+/// Требования R11 и R14: пароль не попадает в файл настроек. Если связка
+/// ключей недоступна, пароль не сохраняется вовсе — его спросят при
+/// следующем запуске, а не останется лежать рядом с логином.
+fn connect(url: &str, user: &str, password: &str) -> ExitCode {
+    let mut settings = settings::Settings::load();
+    // Смена сервера или логина: старый пароль в связке ключей больше не нужен.
+    if settings.server_address != url || settings.server_user != user {
+        subsonic::forget_password();
+    }
+    settings.server_address = url.to_string();
+    settings.server_user = user.to_string();
+    if let Err(error) = settings.save() {
+        eprintln!("satoria: {error}");
+        return ExitCode::from(2);
+    }
+    let stored = match subsonic::store_password(password) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("satoria: {error}");
+            false
+        }
+    };
+    let value = json!({
+        "address": url,
+        "user": user,
+        "password_stored": stored,
+    });
+    println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    ExitCode::SUCCESS
 }
 
 /// Обратиться к серверу Subsonic и напечатать ответ в JSON.

@@ -91,6 +91,8 @@ pub struct Settings {
     pub library_collapsed: bool,
     /// Как показаны альбомы в панели: деревом по папкам или общим списком.
     pub albums_mode: String,
+    /// Откуда плеер берёт музыку: Local или Server.
+    pub music_mode: String,
     /// Ширина окна.
     pub window_width: f32,
     /// Высота окна.
@@ -99,6 +101,10 @@ pub struct Settings {
     pub window_x: Option<f32>,
     /// Положение окна по Y.
     pub window_y: Option<f32>,
+    /// Адрес сервера Subsonic.
+    pub server_address: String,
+    /// Логин сервера Subsonic.
+    pub server_user: String,
 }
 
 impl Default for Settings {
@@ -119,10 +125,13 @@ impl Default for Settings {
             tempo_reactive: true,
             library_collapsed: false,
             albums_mode: "ByFolders".to_string(),
+            music_mode: "Local".to_string(),
             window_width: 1280.0,
             window_height: 760.0,
             window_x: None,
             window_y: None,
+            server_address: String::new(),
+            server_user: String::new(),
         }
     }
 }
@@ -179,6 +188,9 @@ impl Settings {
             "tempo_reactive": self.tempo_reactive,
             "library_collapsed": self.library_collapsed,
             "albums_mode": self.albums_mode,
+            "music_mode": self.music_mode,
+            "server_address": self.server_address,
+            "server_user": self.server_user,
             "window": {
                 "width": self.window_width,
                 "height": self.window_height,
@@ -245,6 +257,15 @@ impl Settings {
         }
         if let Some(value) = raw.get("albums_mode").and_then(Value::as_str) {
             settings.albums_mode = value.to_string();
+        }
+        if let Some(value) = raw.get("music_mode").and_then(Value::as_str) {
+            settings.music_mode = value.to_string();
+        }
+        if let Some(value) = raw.get("server_address").and_then(Value::as_str) {
+            settings.server_address = value.to_string();
+        }
+        if let Some(value) = raw.get("server_user").and_then(Value::as_str) {
+            settings.server_user = value.to_string();
         }
         if let Some(window) = raw.get("window") {
             if let Some(value) = window.get("width").and_then(Value::as_f64) {

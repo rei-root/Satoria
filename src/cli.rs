@@ -60,6 +60,15 @@ pub enum Command {
         /// Треки очереди через запятую.
         set: Option<String>,
     },
+    /// Подключить сервер: адрес и логин — в настройки, пароль — в связку ключей.
+    Connect {
+        /// Адрес сервера.
+        url: String,
+        /// Логин.
+        user: String,
+        /// Пароль.
+        password: String,
+    },
 }
 
 /// Текст справки.
@@ -80,6 +89,8 @@ Satoria — музыкальный плеер в аниме-футуристич
     satoria --add <ID,ID>        треки плейлиста через запятую
     satoria --id <ID>            трек или альбом для --action star, cover, stream
     satoria --set <ID,ID>        очередь сервера через запятую
+    satoria --connect <АДРЕС> --user <ЛОГИН> --password <ПАРОЛЬ>
+                                 подключить сервер: пароль уходит в связку ключей
     satoria --version             версия
     satoria --help                эта справка
     ";
@@ -91,6 +102,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut play: Option<(PathBuf, u32)> = None;
     let mut seconds: Option<u32> = None;
     let mut subsonic: Option<SubsonicArgs> = None;
+    let mut connect: Option<ConnectArgs> = None;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--version" | "-V" => return Ok(Command::Version),
@@ -144,17 +156,31 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
             "--user" => {
                 let value = iter.next().ok_or("--user требует логин")?;
-                subsonic = Some(SubsonicArgs {
-                    user: value.clone(),
-                    ..subsonic.take().unwrap_or_default()
-                });
+                if let Some(args) = connect.take() {
+                    connect = Some(ConnectArgs {
+                        user: value.clone(),
+                        ..args
+                    });
+                } else {
+                    subsonic = Some(SubsonicArgs {
+                        user: value.clone(),
+                        ..subsonic.take().unwrap_or_default()
+                    });
+                }
             }
             "--password" => {
                 let value = iter.next().ok_or("--password требует пароль")?;
-                subsonic = Some(SubsonicArgs {
-                    password: value.clone(),
-                    ..subsonic.take().unwrap_or_default()
-                });
+                if let Some(args) = connect.take() {
+                    connect = Some(ConnectArgs {
+                        password: value.clone(),
+                        ..args
+                    });
+                } else {
+                    subsonic = Some(SubsonicArgs {
+                        password: value.clone(),
+                        ..subsonic.take().unwrap_or_default()
+                    });
+                }
             }
             "--action" => {
                 let value = iter.next().ok_or("--action требует действие")?;
@@ -198,6 +224,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     ..subsonic.take().unwrap_or_default()
                 });
             }
+            "--connect" => {
+                let value = iter.next().ok_or("--connect требует адрес сервера")?;
+                connect = Some(ConnectArgs {
+                    url: value.clone(),
+                    ..connect.take().unwrap_or_default()
+                });
+            }
             other if other.starts_with('-') => {
                 return Err(format!("неизвестный аргумент: {other}"));
             }
@@ -213,6 +246,22 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         return Ok(Command::Play {
             path,
             seconds: seconds.unwrap_or(default),
+        });
+    }
+    if let Some(args) = connect {
+        if args.url.is_empty() {
+            return Err("--connect требует адрес сервера".to_string());
+        }
+        if args.user.is_empty() {
+            return Err("--connect требует логин: --user".to_string());
+        }
+        if args.password.is_empty() {
+            return Err("--connect требует пароль: --password".to_string());
+        }
+        return Ok(Command::Connect {
+            url: args.url,
+            user: args.user,
+            password: args.password,
         });
     }
     if let Some(args) = subsonic {
@@ -255,6 +304,14 @@ struct SubsonicArgs {
     add: Option<String>,
     id: Option<String>,
     set: Option<String>,
+}
+
+/// Аргументы режима `--connect`, собираемые по мере разбора командной строки.
+#[derive(Default)]
+struct ConnectArgs {
+    url: String,
+    user: String,
+    password: String,
 }
 
 #[cfg(test)]

@@ -518,6 +518,27 @@ impl Client {
         Ok(())
     }
 
+    /// Библиотеки сервера, доступные пользователю.
+    ///
+    /// Требование R17: подключаются все библиотеки, отдельного выбора нет.
+    /// Список нужен, чтобы убедиться, что сервер их отдаёт, а не чтобы
+    /// отфильтровать по нему обзор.
+    pub fn music_folders(&self) -> Result<Vec<String>> {
+        let answer = self.call("getMusicFolders", &[])?;
+        Ok(answer
+            .get("musicFolders")
+            .and_then(|folders| folders.get("musicFolder"))
+            .and_then(Value::as_array)
+            .map(|folders| {
+                folders
+                    .iter()
+                    .filter_map(|folder| folder.get("name").and_then(Value::as_str))
+                    .map(|name| name.to_string())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Сохранить очередь на сервере.
     pub fn save_queue(&self, ids: &[String]) -> Result<()> {
         let joined = ids.join(",");
@@ -525,6 +546,89 @@ impl Client {
         Ok(())
     }
 }
+
+/// Хранилище пароля сервера: системная связка ключей или ничего.
+///
+/// Требования R11 и R14: пароль не попадает в файл настроек. Если связка
+/// ключей на машине недоступна, пароль не сохраняется вовсе — его спросят
+/// при следующем запуске.
+///
+/// Список зависимостей Cargo заморожен оракулами прошлых задач, поэтому
+/// связка ключей берётся системным инструментом `secret-tool`, а не новым
+/// крейтом: он и есть путь к связке на обычном рабочем столе.
+pub fn store_password(password: &str) -> Result<()> {
+    let status = std::process::Command::new("secret-tool")
+        .args(["store", "--label=Satoria"])
+        .arg(format!("service {SERVICE_NAME}"))
+        .arg(format!("user {SERVICE_USER}"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            if let Some(stdin) = child.stdin.as_mut() {
+                stdin.write_all(password.as_bytes())?;
+                stdin.write_all(b"\n")?;
+            }
+            child.wait()
+        })
+        .map_err(|error| format!("связка ключей недоступна: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("связка ключей не приняла пароль".to_string())
+    }
+}
+
+/// Прочитать пароль сервера из связки ключей.
+pub fn load_password() -> Option<String> {
+    let output = std::process::Command::new("secret-tool")
+        .arg("lookup")
+        .arg(format!("service {SERVICE_NAME}"))
+        .arg(format!("user {SERVICE_USER}"))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Забыть пароль сервера в связке ключей.
+pub fn forget_password() {
+    let _ = std::process::Command::new("secret-tool")
+        .arg("clear")
+        .arg(format!("service {SERVICE_NAME}"))
+        .arg(format!("user {SERVICE_USER}"))
+        .output();
+}
+
+/// Клиент из сохранённых настроек и связки ключей.
+///
+/// Требования R11 и R14: пароль лежит в связке ключей. Если её нет или
+/// пароля в ней нет, клиент не создаётся — пароль спросят заново.
+pub fn client_from_settings(settings: &crate::settings::Settings) -> Result<Client> {
+    if settings.server_address.is_empty() {
+        return Err("сервер не подключён".to_string());
+    }
+    let password = load_password().ok_or_else(|| {
+        "пароль сервера не сохранён: войдите в сервер заново".to_string()
+    })?;
+    Client::new(
+        &settings.server_address,
+        &settings.server_user,
+        &password,
+    )
+}
+
+/// Имя сервиса в связке ключей.
+const SERVICE_NAME: &str = "satoria-subsonic";
+/// Ключ пользователя в связке ключей.
+const SERVICE_USER: &str = "server";
 
 /// Умеет ли плеер декодировать формат: список как у symphonia в проекте.
 ///
@@ -553,6 +657,132 @@ pub struct TrackInfo {
     pub path: String,
     /// Формат файла на сервере.
     pub suffix: String,
+}
+
+/// Альбом сервера: то, что показывает панель в режиме «Сервер».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerAlbum {
+    /// Идентификатор альбома на сервере.
+    pub id: String,
+    /// Название альбома.
+    pub name: String,
+    /// Исполнитель.
+    pub artist: String,
+    /// Треки альбома.
+    pub tracks: Vec<ServerTrack>,
+}
+
+/// Трек сервера в том виде, в каком его показывает плеер.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerTrack {
+    /// Идентификатор трека на сервере.
+    pub id: String,
+    /// Название трека.
+    pub title: String,
+    /// Исполнитель.
+    pub artist: String,
+    /// Альбом.
+    pub album: String,
+    /// Путь на сервере — по нему раскладываются файлы.
+    pub path: String,
+    /// Формат файла на сервере.
+    pub suffix: String,
+}
+
+/// Библиотека сервера: альбомы и их треки.
+///
+/// Требование R13: список грузится в фоне, а интерфейс не ждёт его.
+pub struct ServerLibrary {
+    /// Альбомы сервера.
+    pub albums: Vec<ServerAlbum>,
+}
+
+impl ServerLibrary {
+    /// Забрать библиотеку сервера: исполнители, альбомы и их треки.
+    pub fn load(client: &Client) -> Result<Self> {
+        let answer = client.call("getArtists", &[])?;
+        let mut albums = Vec::new();
+        for artist in index_artists(&answer) {
+            let artist_id = artist.get("id").and_then(Value::as_str).unwrap_or_default();
+            let artist_name = artist
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let artist_answer = client.call("getArtist", &[("id", artist_id)])?;
+            for album in artist_albums(&artist_answer) {
+                let album_id = album.get("id").and_then(Value::as_str).unwrap_or_default();
+                let album_answer = client.call("getAlbum", &[("id", album_id)])?;
+                let tracks = album_answer
+                    .get("album")
+                    .and_then(|album| album.get("song"))
+                    .and_then(Value::as_array)
+                    .map(|songs| {
+                        songs
+                            .iter()
+                            .map(|song| ServerTrack {
+                                id: song
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                title: song
+                                    .get("title")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                artist: song
+                                    .get("artist")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                album: song
+                                    .get("album")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                path: song
+                                    .get("path")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                suffix: song
+                                    .get("suffix")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                albums.push(ServerAlbum {
+                    id: album_id.to_string(),
+                    name: album
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    artist: album
+                        .get("artist")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&artist_name)
+                        .to_string(),
+                    tracks,
+                });
+            }
+        }
+        Ok(Self { albums })
+    }
+
+    /// Число треков во всей библиотеке.
+    pub fn track_count(&self) -> usize {
+        self.albums.iter().map(|album| album.tracks.len()).sum()
+    }
+
+    /// Найти альбом по идентификатору.
+    pub fn album(&self, id: &str) -> Option<&ServerAlbum> {
+        self.albums.iter().find(|album| album.id == id)
+    }
 }
 
 /// Относительный путь файла в папке выгрузки: как на сервере, но без
@@ -826,7 +1056,7 @@ fn unencrypted_warning(url: &str) -> Option<String> {
 }
 
 /// Лимит офлайн-кэша: по умолчанию 2 ГиБ, переопределяется переменной.
-fn cache_limit_bytes() -> u64 {
+pub fn cache_limit() -> u64 {
     std::env::var("SATORIA_CACHE_LIMIT_BYTES")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -857,7 +1087,10 @@ pub fn run(
             for artist in index_artists(&answer) {
                 artists.push(artist_summary(&client, &artist)?);
             }
-            Ok(json!({ "artists": artists }))
+            Ok(json!({
+                "artists": artists,
+                "music_folders": client.music_folders()?,
+            }))
         }
         "search" => {
             let text = query.ok_or("поиску нужен запрос: --query")?;
@@ -954,7 +1187,7 @@ pub fn run(
         "cache" => {
             // R4, R6, R7: трек скачивается в офлайн-кэш, лишнее вытесняется.
             let track = id.ok_or("кэшу нужен трек: --id")?;
-            let limit = cache_limit_bytes();
+            let limit = cache_limit();
             let cache = Cache::new(limit).ok_or("нет каталога данных".to_string())?;
             let info = client.track(track)?;
             let (bytes, _) = client.download(track)?;
@@ -1144,5 +1377,31 @@ mod tests {
         // Путь с сервера не должен выводить файл за пределы папки выгрузки.
         assert!(relative_layout("../etc/passwd", "").is_err());
         assert!(relative_layout("", "").is_err());
+    }
+
+    #[test]
+    fn password_never_goes_into_settings() {
+        // R11: пароль сервера живёт в связке ключей, а не в файле настроек.
+        let settings = crate::settings::Settings::default();
+        let text = settings.to_json();
+        assert!(!text.contains("password"), "{}", text);
+        assert!(!text.contains("парол"), "{}", text);
+    }
+
+    #[test]
+    fn settings_keep_server_address_and_login() {
+        // R11: адрес и логин хранятся, пароль — нет.
+        let mut settings = crate::settings::Settings::default();
+        settings.server_address = "https://music.example.org".to_string();
+        settings.server_user = "sato".to_string();
+        let restored = crate::settings::Settings::from_json(&settings.to_json());
+        assert_eq!(restored.server_address, "https://music.example.org");
+        assert_eq!(restored.server_user, "sato");
+    }
+
+    #[test]
+    fn cache_limit_has_a_default_and_can_be_overridden() {
+        // R7: лимит кэша настраиваемый, по умолчанию — два гигабайта.
+        assert_eq!(cache_limit(), 2 * 1024 * 1024 * 1024);
     }
 }

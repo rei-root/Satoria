@@ -27,6 +27,7 @@ use crate::playlist::Playlists;
 use crate::queue::{Queue, RepeatMode};
 use crate::render;
 use crate::settings::{AccentSource, Settings};
+use crate::subsonic;
 use crate::state::{NowPlaying, PlayerState, Quality, VizMode};
 use crate::theme::{self, Palette, ThemeKind};
 use crate::viz;
@@ -1155,6 +1156,64 @@ fn cover_source(track: &Track) -> CoverSource {
     }
 }
 
+/// Откуда плеер берёт музыку: с диска или с сервера.
+///
+/// Требование R3: в панели библиотеки есть переключатель источника.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicMode {
+    /// Музыка из локальной библиотеки.
+    Local,
+    /// Музыка с сервера Subsonic.
+    Server,
+}
+
+impl MusicMode {
+    /// Все варианты в порядке показа в панели.
+    pub const ALL: [MusicMode; 2] = [MusicMode::Local, MusicMode::Server];
+
+    /// Подпись варианта в интерфейсе.
+    pub fn label(self) -> &'static str {
+        match self {
+            MusicMode::Local => "Локально",
+            MusicMode::Server => "Сервер",
+        }
+    }
+
+    /// Имя для сохранения в настройках.
+    pub fn name(self) -> &'static str {
+        match self {
+            MusicMode::Local => "Local",
+            MusicMode::Server => "Server",
+        }
+    }
+
+    /// Источник по имени (из сохранённых настроек).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// Что пришло с сервера: библиотека или причина отказа.
+struct ServerOutcome {
+    /// Библиотека сервера, если загрузка удалась.
+    library: Option<subsonic::ServerLibrary>,
+    /// Причина отказа, если загрузка не удалась.
+    error: Option<String>,
+}
+
+/// Строка альбома сервера в панели: всё, что нужно нарисовать.
+#[derive(Clone, Debug)]
+pub struct ServerAlbumRow {
+    /// Идентификатор альбома на сервере.
+    pub id: String,
+    /// Название альбома.
+    pub name: String,
+    /// Исполнитель.
+    pub artist: String,
+    /// Число треков в альбоме.
+    pub count: usize,
+}
+
 /// Результат фонового сканирования.
 struct ScanOutcome {
     job: ScanJob,
@@ -1211,6 +1270,20 @@ pub struct SatoriaApp {
     library_view: LibraryView,
     /// Как показаны альбомы в панели: деревом по папкам или общим списком.
     albums_mode: AlbumsMode,
+    /// Откуда плеер берёт музыку: с диска или с сервера (R3).
+    music_mode: MusicMode,
+    /// Библиотека сервера: грузится в фоне, чтобы интерфейс не ждал (R13).
+    server_library: Option<subsonic::ServerLibrary>,
+    /// Куда придёт библиотека сервера из фонового потока.
+    server_result: Option<std::sync::mpsc::Receiver<ServerOutcome>>,
+    /// Ошибка загрузки библиотеки сервера, если она была.
+    server_error: Option<String>,
+    /// Идёт ли загрузка библиотеки сервера.
+    server_loading: bool,
+    /// Раскрытый альбом сервера: его треки выезжают справа.
+    expanded_server_album: Option<String>,
+    /// Куда придёт скачанный серверный трек.
+    server_track_result: Option<std::sync::mpsc::Receiver<Result<(PathBuf, String), String>>>,
     /// Строки панели: готовый список альбомов и дерева.
     ///
     /// Списки пересобираются не каждый кадр, а когда меняется библиотека,
@@ -1348,6 +1421,13 @@ impl SatoriaApp {
             queue: Queue::new(),
             library_view: LibraryView::Albums,
             albums_mode,
+            music_mode: MusicMode::from_name(&settings.music_mode).unwrap_or(MusicMode::Local),
+            server_library: None,
+            server_result: None,
+            server_error: None,
+            server_loading: false,
+            expanded_server_album: None,
+            server_track_result: None,
             album_rows: Vec::new(),
             tree_rows: Vec::new(),
             rows_search: String::new(),
@@ -1893,12 +1973,21 @@ impl SatoriaApp {
             }
             content_top = tabs_rect.max.y + 6.0;
             if self.library_view == LibraryView::Albums {
-                let switch_rect = Rect::from_min_size(
+                // Переключатель источника: локальная библиотека или сервер.
+                let mode_rect = Rect::from_min_size(
                     Pos2::new(inner.left(), content_top),
                     Vec2::new(inner.width(), 24.0),
                 );
-                self.draw_albums_mode_switch(&mut panel, switch_rect, &faded);
-                content_top = switch_rect.max.y + 6.0;
+                self.draw_music_mode_switch(&mut panel, mode_rect, &faded);
+                content_top = mode_rect.max.y + 6.0;
+                if self.music_mode == MusicMode::Local {
+                    let switch_rect = Rect::from_min_size(
+                        Pos2::new(inner.left(), content_top),
+                        Vec2::new(inner.width(), 24.0),
+                    );
+                    self.draw_albums_mode_switch(&mut panel, switch_rect, &faded);
+                    content_top = switch_rect.max.y + 6.0;
+                }
             }
         }
 
@@ -1934,11 +2023,33 @@ impl SatoriaApp {
                         .id_salt("library-albums")
                         .auto_shrink([false, false])
                         .show(&mut albums_ui, |ui| {
-                            self.draw_album_list(ui, &albums_palette)
+                            if self.music_mode == MusicMode::Server {
+                                self.draw_server_album_list(ui, &albums_palette);
+                            } else {
+                                self.draw_album_list(ui, &albums_palette)
+                            }
                         });
                 }
                 // Треки развёрнутого альбома: выезжают справа и проявляются.
-                if let Some(key) = self.expanded_album.clone() {
+                if self.music_mode == MusicMode::Server {
+                    if let Some(album_id) = self.expanded_server_album.clone() {
+                        let tracks_rect = Rect::from_min_size(
+                            list_rect.min + Vec2::new(width * (1.0 - progress), 0.0),
+                            list_rect.size(),
+                        );
+                        let mut tracks_ui = column.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(tracks_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+                        egui::ScrollArea::vertical()
+                            .id_salt("library-server-tracks")
+                            .auto_shrink([false, false])
+                            .show(&mut tracks_ui, |ui| {
+                                self.draw_server_tracks(ui, &album_id, &tracks_palette)
+                            });
+                    }
+                } else if let Some(key) = self.expanded_album.clone() {
                     let tracks_rect = Rect::from_min_size(
                         list_rect.min + Vec2::new(width * (1.0 - progress), 0.0),
                         list_rect.size(),
@@ -1996,6 +2107,361 @@ impl SatoriaApp {
     /// открыта, и исчезает сразу, как только панель пошла сворачиваться.
     fn library_opening(&self) -> bool {
         !self.library.is_empty() && !self.library_collapsed
+    }
+
+    /// Переключатель источника музыки: «Локально» / «Сервер».
+    ///
+    /// Требование R3: в каждом режиме видны альбомы и треки выбранного
+    /// источника. Переключение на сервер поднимает фоновую загрузку
+    /// библиотеки — интерфейс при этом не ждёт её.
+    fn draw_music_mode_switch(&mut self, ui: &mut Ui, rect: Rect, palette: &Palette) {
+        let gap = 6.0;
+        let width = (rect.width() - gap) / 2.0;
+        for (index, mode) in MusicMode::ALL.into_iter().enumerate() {
+            let item = Rect::from_min_size(
+                Pos2::new(rect.left() + index as f32 * (width + gap), rect.min.y),
+                Vec2::new(width, rect.height()),
+            );
+            let response = ui.interact(
+                item,
+                ui.scope_id().with(format!("music-mode-{index}")),
+                Sense::click(),
+            );
+            let selected = self.music_mode == mode;
+            let painter = ui.painter();
+            if selected || response.hovered() {
+                painter.rect_filled(
+                    item,
+                    render::corner(6.0),
+                    palette
+                        .surface_alt
+                        .gamma_multiply(if selected { 1.0 } else { 0.45 }),
+                );
+            }
+            painter.rect_stroke(
+                item,
+                render::corner(6.0),
+                Stroke::new(
+                    1.0,
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.border
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                item.center(),
+                egui::Align2::CENTER_CENTER,
+                mode.label(),
+                FontId::proportional(11.0),
+                if selected {
+                    palette.text
+                } else {
+                    palette.text_muted
+                },
+            );
+            if response.clicked() && !selected {
+                self.music_mode = mode;
+                self.expanded_album = None;
+                self.settings.music_mode = mode.name().to_string();
+                self.settings_dirty = true;
+                if mode == MusicMode::Server {
+                    self.start_server_load();
+                }
+            }
+        }
+    }
+
+    /// Список альбомов сервера: то же место, что у локальной библиотеки.
+    ///
+    /// Требование R3: в режиме «Сервер» видны альбомы и треки выбранного
+    /// источника.
+    fn draw_server_album_list(&mut self, ui: &mut Ui, palette: &Palette) {
+        if self.server_loading {
+            ui.label(
+                egui::RichText::new("Загрузка библиотеки сервера…")
+                    .font(FontId::proportional(12.0))
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        if let Some(error) = &self.server_error {
+            ui.label(
+                egui::RichText::new(error)
+                    .font(FontId::proportional(12.0))
+                    .color(palette.text_muted),
+            );
+            return;
+        }
+        let Some(library) = &self.server_library else {
+            ui.label(
+                egui::RichText::new("Сервер не подключён")
+                    .font(FontId::proportional(12.0))
+                    .color(palette.text_muted),
+            );
+            return;
+        };
+        let query = self.search.trim().to_lowercase();
+        let rows: Vec<ServerAlbumRow> = library
+            .albums
+            .iter()
+            .filter(|album| {
+                query.is_empty()
+                    || album.name.to_lowercase().contains(&query)
+                    || album.artist.to_lowercase().contains(&query)
+            })
+            .map(|album| ServerAlbumRow {
+                id: album.id.clone(),
+                name: album.name.clone(),
+                artist: album.artist.clone(),
+                count: album.tracks.len(),
+            })
+            .collect();
+        for row in rows {
+            self.server_album_row(ui, &row, palette);
+        }
+    }
+
+    /// Строка альбома сервера: название, исполнитель и число треков.
+    fn server_album_row(&mut self, ui: &mut Ui, row: &ServerAlbumRow, palette: &Palette) {
+        let height = 52.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
+        }
+        let text_x = rect.left() + 10.0;
+        let title_rect = Rect::from_min_size(
+            Pos2::new(text_x, rect.top() + 9.0),
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            title_rect,
+            &row.name,
+            FontId { size: 12.5, family: FontFamily::Proportional },
+            palette.text,
+            response.hovered(),
+        );
+        let subtitle = format!("{} · {} {}", row.artist, row.count, plural_tracks(row.count));
+        let subtitle_rect = Rect::from_min_size(
+            Pos2::new(text_x, rect.bottom() - 21.0),
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 14.0),
+        );
+        self.draw_row_text(
+            painter,
+            subtitle_rect,
+            &subtitle,
+            FontId { size: 10.5, family: FontFamily::Proportional },
+            palette.text_muted,
+            response.hovered(),
+        );
+        self.icons.draw(
+            painter,
+            Pos2::new(rect.right() - 12.0, rect.center().y),
+            16.0,
+            Icon::Next,
+            if response.hovered() {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
+        );
+        if response.clicked() {
+            self.expanded_server_album = Some(row.id.clone());
+        }
+    }
+
+    /// Треки альбома сервера: их можно включить — трек уходит в кэш и играет.
+    fn draw_server_tracks(&mut self, ui: &mut Ui, album_id: &str, palette: &Palette) {
+        let Some(library) = &self.server_library else {
+            return;
+        };
+        let Some(album) = library.album(album_id) else {
+            return;
+        };
+        let tracks = album.tracks.clone();
+        for track in tracks {
+            self.server_track_row(ui, &track, palette);
+        }
+    }
+
+    /// Строка трека сервера.
+    fn server_track_row(&mut self, ui: &mut Ui, track: &subsonic::ServerTrack, palette: &Palette) {
+        let height = 44.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(rect, render::corner(8.0), palette.surface_alt.gamma_multiply(0.45));
+        }
+        let text_x = rect.left() + 10.0;
+        let title_rect = Rect::from_min_size(
+            Pos2::new(text_x, rect.top() + 7.0),
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 16.0),
+        );
+        self.draw_row_text(
+            painter,
+            title_rect,
+            &track.title,
+            FontId { size: 12.5, family: FontFamily::Proportional },
+            palette.text,
+            response.hovered(),
+        );
+        let subtitle_rect = Rect::from_min_size(
+            Pos2::new(text_x, rect.bottom() - 20.0),
+            Vec2::new((rect.right() - text_x - 18.0).max(20.0), 14.0),
+        );
+        self.draw_row_text(
+            painter,
+            subtitle_rect,
+            &track.artist,
+            FontId { size: 10.5, family: FontFamily::Proportional },
+            palette.text_muted,
+            response.hovered(),
+        );
+        if response.clicked() {
+            self.play_server_track(track);
+        }
+    }
+
+    /// Включить серверный трек: он скачивается в кэш и играет оттуда.
+    ///
+    /// Требования R4, R6: трек играет и без связи — копия лежит в кэше.
+    fn play_server_track(&mut self, track: &subsonic::ServerTrack) {
+        let settings = self.settings.clone();
+        let target = track.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("satoria-server-track".to_string())
+            .spawn(move || {
+                let outcome: Result<(PathBuf, String), String> =
+                    match subsonic::client_from_settings(&settings) {
+                        Ok(client) => {
+                            let layout =
+                                subsonic::relative_layout(&target.path, &target.suffix);
+                            match layout {
+                                Ok(layout) => match client.download(&target.id) {
+                                    Ok((bytes, _)) => {
+                                        match subsonic::Cache::new(subsonic::cache_limit()) {
+                                            Some(cache) => {
+                                                match cache.put(&target.id, &layout, &bytes) {
+                                                    Ok(path) => Ok((path, target.title.clone())),
+                                                    Err(error) => Err(error),
+                                                }
+                                            }
+                                            None => Err("нет каталога данных".to_string()),
+                                        }
+                                    }
+                                    Err(error) => Err(error),
+                                },
+                                Err(error) => Err(error),
+                            }
+                        }
+                        Err(error) => Err(error),
+                    };
+                let _ = sender.send(outcome);
+            });
+        match spawned {
+            Ok(_) => {
+                self.server_track_result = Some(receiver);
+                self.notify(format!("загрузка трека: {}", track.title));
+            }
+            Err(error) => {
+                self.notify(format!("трек не загружен: {error}"));
+            }
+        }
+    }
+
+    /// Забрать скачанный серверный трек, если он готов, и включить его.
+    fn collect_server_track(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = &self.server_track_result else {
+            return;
+        };
+        let Ok(outcome) = receiver.try_recv() else {
+            return;
+        };
+        self.server_track_result = None;
+        match outcome {
+            Ok((path, title)) => {
+                self.open_path(ctx, &path);
+                self.notify(format!("играет с сервера: {title}"));
+            }
+            Err(error) => {
+                self.notify(format!("трек не скачан: {error}"));
+            }
+        }
+    }
+
+    /// Запустить фоновую загрузку библиотеки сервера.
+    ///
+    /// Требование R13: список грузится в фоне, интерфейс не блокируется.
+    fn start_server_load(&mut self) {
+        if self.server_loading {
+            return;
+        }
+        let settings = self.settings.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("satoria-server".to_string())
+            .spawn(move || {
+                let outcome = match subsonic::client_from_settings(&settings) {
+                    Ok(client) => match subsonic::ServerLibrary::load(&client) {
+                        Ok(library) => ServerOutcome {
+                            library: Some(library),
+                            error: None,
+                        },
+                        Err(error) => ServerOutcome {
+                            library: None,
+                            error: Some(error),
+                        },
+                    },
+                    Err(error) => ServerOutcome {
+                        library: None,
+                        error: Some(error),
+                    },
+                };
+                let _ = sender.send(outcome);
+            });
+        match spawned {
+            Ok(_) => {
+                self.server_result = Some(receiver);
+                self.server_loading = true;
+                self.server_error = None;
+                self.notify("загрузка библиотеки сервера…");
+            }
+            Err(error) => {
+                self.notify(format!("сервер не загружен: {error}"));
+            }
+        }
+    }
+
+    /// Забрать библиотеку сервера, если она готова.
+    fn collect_server_library(&mut self) {
+        let Some(receiver) = &self.server_result else {
+            return;
+        };
+        let Ok(outcome) = receiver.try_recv() else {
+            return;
+        };
+        self.server_result = None;
+        self.server_loading = false;
+        match outcome.library {
+            Some(library) => {
+                let count = library.track_count();
+                self.server_library = Some(library);
+                self.server_error = None;
+                self.notify(format!("сервер: {count} треков"));
+            }
+            None => {
+                let reason = outcome.error.unwrap_or_else(|| "библиотека не загружена".to_string());
+                self.server_error = Some(reason.clone());
+                self.notify(format!("сервер не отвечает: {reason}"));
+            }
+        }
     }
 
     /// Переключатель вида альбомов: «по папкам» / «все альбомы».
@@ -4597,6 +5063,8 @@ impl eframe::App for SatoriaApp {
             self.open_path(&ctx, &path);
         }
         self.collect_scan_result();
+        self.collect_server_library();
+        self.collect_server_track(ui.ctx());
 
         // Трек доиграл: если включён повтор — играем снова, иначе переходим к
         // следующему альбому (владелец: «повтор трека не работает»).

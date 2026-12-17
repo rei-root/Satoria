@@ -70,6 +70,12 @@ ARTISTS = [
     {"id": "ar-void", "name": "Void", "albumCount": 1, "coverArt": "al-3"},
 ]
 
+# R17: у пользователя несколько библиотек, и подключаться надо ко всем.
+MUSIC_FOLDERS = [
+    {"id": 1, "name": "Основная"},
+    {"id": 2, "name": "Винил"},
+]
+
 ALBUMS = [
     _album("al-1", "City Lights", "Neon", 2025),
     _album("al-2", "Night Drive", "Neon", 2026),
@@ -191,7 +197,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(_ok({}))
             return
 
+        if method == "getMusicFolders":
+            self._send(_ok({"musicFolders": {"musicFolder": MUSIC_FOLDERS}}))
+            return
         if method == "getArtists":
+            # R17: клиент забирает исполнителей всех библиотек сразу — отдельного
+            # выбора библиотеки в протоколе нет, а фильтр по musicFolderId
+            # оставил бы часть музыки за бортом.
             self._send(_ok({"artists": {"index": [{"name": "A", "artist": ARTISTS}]}}))
             return
         if method == "getArtist":
